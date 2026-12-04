@@ -1,0 +1,15 @@
+# Ambiente virtual e caches
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Segredos: o .env NUNCA vai para o GitHub (use o .env.example como modelo)
+.env
+
+# Editores e sistema
+.vscode/
+.idea/
+.DS_Store
