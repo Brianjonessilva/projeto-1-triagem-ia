@@ -1,0 +1,31 @@
+# Integração contínua: a cada push ou pull request, o GitHub roda
+# verificação de estilo, de tipos e os testes. Se algo quebrar, o commit fica marcado com ❌.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  qualidade:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Instalar uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Instalar dependências
+        run: uv sync --locked
+
+      - name: Estilo (Ruff)
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+
+      - name: Tipos (mypy)
+        run: uv run mypy app tests
+
+      - name: Testes (pytest)
+        run: uv run pytest
