@@ -1,5 +1,7 @@
 # Triagem IA
 
+[![CI](https://github.com/Brianjonessilva/projeto-1-triagem-ia/actions/workflows/ci.yml/badge.svg)](https://github.com/Brianjonessilva/projeto-1-triagem-ia/actions/workflows/ci.yml)
+
 Sistema que recebe mensagens de clientes, usa IA (Claude) para identificar o assunto
 e a prioridade de cada uma e encaminha o atendimento para o departamento certo,
 com uma sugestão de resposta que uma pessoa revisa antes de enviar.
