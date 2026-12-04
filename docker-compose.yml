@@ -1,0 +1,31 @@
+# Banco de dados para desenvolvimento local.
+# Subir:   docker compose up -d
+# Parar:   docker compose down        (os dados continuam no volume)
+# Zerar:   docker compose down -v     (apaga o volume e todos os dados)
+#
+# As credenciais abaixo são só para o seu computador. Em produção, elas vêm de
+# variáveis de ambiente configuradas no servidor, nunca deste arquivo.
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: triagem
+      POSTGRES_PASSWORD: triagem
+      POSTGRES_DB: triagem
+    # 127.0.0.1: só este computador acessa o banco. Sem isso, outros aparelhos
+    # da mesma rede (Wi-Fi) poderiam se conectar usando a senha fraca acima.
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    # O Docker pergunta ao Postgres, a cada 5 s, se ele já aceita conexões.
+    # Assim dá para saber quando o banco está pronto de verdade, e não só "ligado".
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U triagem -d triagem"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:

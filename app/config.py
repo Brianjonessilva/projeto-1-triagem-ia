@@ -15,6 +15,13 @@ class Settings(BaseSettings):
     app_name: str = "Triagem IA"
     environment: Literal["development", "test", "production"] = "development"
 
+    # Endereço do banco. O padrão aponta para o Postgres do docker-compose.yml.
+    # O "+psycopg" diz ao SQLAlchemy qual driver usar para falar com o Postgres.
+    # SecretStr porque a URL carrega a senha do banco (em produção, a senha real).
+    database_url: SecretStr = SecretStr(
+        "postgresql+psycopg://triagem:triagem@localhost:5432/triagem"
+    )
+
     # SecretStr esconde o valor em logs e prints: aparece como '**********'.
     # Opcional por enquanto; passa a ser usada na etapa 3.
     anthropic_api_key: SecretStr | None = None
