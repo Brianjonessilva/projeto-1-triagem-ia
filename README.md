@@ -33,8 +33,8 @@ Pré-requisito: [uv](https://docs.astral.sh/uv/getting-started/installation/)
 (gerenciador de projetos Python; ele instala até o Python certo, se precisar).
 
 ```bash
-git clone <url-do-repositorio>
-cd triagem-ia
+git clone https://github.com/Brianjonessilva/projeto-1-triagem-ia.git
+cd projeto-1-triagem-ia
 cp .env.example .env      # no Windows (PowerShell): copy .env.example .env
 uv sync                   # cria o ambiente e instala as dependências
 uv run uvicorn app.main:app --reload
@@ -58,7 +58,7 @@ Os mesmos comandos rodam automaticamente no GitHub a cada push (veja `.github/wo
 ## Estrutura
 
 ```
-triagem-ia/
+projeto-1-triagem-ia/
 ├── app/
 │   ├── main.py          # monta a aplicação FastAPI
 │   ├── config.py        # configuração via variáveis de ambiente
