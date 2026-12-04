@@ -51,8 +51,18 @@ def test_new_message_starts_as_received_with_zero_attempts() -> None:
 
 
 def test_filter_columns_are_indexed() -> None:
-    # Os filtros da listagem (status, categoria, prioridade) precisam de índice
-    # para continuar rápidos quando a tabela tiver milhares de mensagens.
+    # Os filtros da listagem (status, categoria, prioridade) e a ordenação por data
+    # precisam de índice para continuar rápidos com milhares de mensagens.
     indexed = {column.name for index in table.indexes for column in index.columns}
 
-    assert {"status", "category", "priority"} <= indexed
+    assert {"status", "category", "priority", "created_at"} <= indexed
+
+
+def test_status_is_stored_as_text_not_postgres_enum() -> None:
+    status_type = table.c.status.type
+
+    # VARCHAR(20) no banco: um status novo não exige migration para alterar o tipo.
+    assert status_type.native_enum is False  # type: ignore[attr-defined]
+    assert status_type.length == 20  # type: ignore[attr-defined]
+    # O banco guarda o valor ("received"), e não o nome do membro ("RECEIVED").
+    assert status_type.enums == [s.value for s in MessageStatus]  # type: ignore[attr-defined]
