@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     # O "+psycopg" diz ao SQLAlchemy qual driver usar para falar com o Postgres.
     # SecretStr porque a URL carrega a senha do banco (em produção, a senha real).
     database_url: SecretStr = SecretStr(
-        "postgresql+psycopg://triagem:triagem@localhost:5432/triagem"
+        "postgresql+psycopg://triagem:triagem@127.0.0.1:5432/triagem"
     )
 
     # SecretStr esconde o valor em logs e prints: aparece como '**********'.
