@@ -1,0 +1,106 @@
+# Roteiro do projeto
+
+Este documento mostra como o Triagem IA está sendo construído, etapa por etapa.
+Cada etapa termina com testes passando e um commit no GitHub, então o histórico
+do repositório conta a evolução do projeto.
+
+## Como o sistema funciona (visão geral)
+
+```
+Cliente envia mensagem
+        │
+        ▼
+┌──────────────────┐   1. salva a mensagem ANTES de tudo (nada se perde)
+│  API (FastAPI)   │───────────────────────────────┐
+└──────────────────┘                               ▼
+        │                                  ┌───────────────┐
+        │ 2. pede a classificação          │  PostgreSQL   │
+        ▼                                  └───────────────┘
+┌──────────────────┐                               ▲
+│  Classificador   │  3. devolve JSON:             │
+│  (Claude)        │     categoria, prioridade,    │
+└──────────────────┘     assunto, resposta sugerida│
+        │                                          │
+        ▼                                          │
+┌──────────────────┐  4. valida o JSON e aplica    │
+│ Regras de negócio│     as regras (categoria →    │
+│                  │     departamento)  ───────────┘
+└──────────────────┘
+        │
+        ▼
+Painel: a equipe vê os atendimentos, revisa a resposta sugerida e encaminha
+```
+
+**Ideia central:** a IA só *classifica*. Quem decide para onde o atendimento vai,
+o que acontece quando a IA erra e o que acontece quando ela sai do ar é o nosso código.
+
+### Ciclo de vida de um atendimento
+
+| Status (no código) | Significado |
+|---|---|
+| `received` | Mensagem salva, ainda não classificada |
+| `classified` | A IA classificou e a resposta passou na validação |
+| `retry_pending` | A IA estava fora do ar ou demorou demais; vai ser reprocessada |
+| `needs_review` | A IA devolveu algo inválido; uma pessoa precisa classificar |
+| `routed` | Uma pessoa confirmou e encaminhou ao departamento |
+
+## Etapas
+
+### Etapa 1 — Fundação ✅
+Estrutura do projeto, servidor FastAPI rodando, configuração por variáveis de
+ambiente, primeiro endpoint (`/health`), testes automatizados, verificação de
+estilo (Ruff) e de tipos (mypy), e pipeline de CI no GitHub Actions.
+
+- **Você aprende:** organização de projeto Python, FastAPI, injeção de dependência, pytest, CI.
+- **O recrutador vê:** projeto que roda com poucos comandos e testes rodando a cada push.
+
+### Etapa 2 — Banco de dados e API de mensagens
+PostgreSQL via Docker Compose, SQLAlchemy, migrations com Alembic.
+Endpoints para receber uma mensagem, listar (com filtros) e ver detalhes.
+Validação dos dados de entrada e testes de integração com banco.
+
+- **Você aprende:** modelagem de dados, migrations, Docker Compose, testes de integração.
+
+### Etapa 3 — Classificação com IA
+Integração com o Claude pedindo saída estruturada (JSON). Validação da resposta
+com Pydantic. Regras de negócio no código (categoria → departamento).
+Uma interface `Classifier` com duas implementações: a real (Claude) e uma falsa
+para os testes rodarem sem gastar com a API.
+
+- **Você aprende:** integrar IA como *peça de software*, prompts, validação, testes com dublês.
+
+### Etapa 4 — Resiliência
+Tempo limite e novas tentativas nas chamadas à IA. Se a IA cair, a mensagem fica
+em `retry_pending` e pode ser reprocessada depois. Se a IA responder algo inválido,
+vai para `needs_review`. Testes que simulam cada falha.
+
+- **Você aprende:** tratamento de falhas, o que o vídeo chama de "integrar uma tecnologia que você não controla".
+
+### Etapa 5 — Avaliação da IA
+Um conjunto de 50 mensagens fictícias classificadas à mão. Um script compara o que
+a IA respondeu com o esperado e gera um relatório (acerto por categoria, onde ela
+mais erra). Serve para provar se uma mudança de prompt ou de modelo melhorou ou piorou.
+
+- **Você aprende:** medir qualidade de IA com dados, em vez de "achar que funciona".
+
+### Etapa 6 — Painel
+Página web simples para a equipe ver os atendimentos, filtrar por categoria,
+prioridade e status, revisar a resposta sugerida e encaminhar.
+
+### Etapa 7 — Acabamento
+README completo, limitações conhecidas, demonstração em vídeo/GIF, Docker para
+subir tudo com um comando, versão do README em inglês e deploy opcional.
+
+## Depois do portfólio (versão para vender)
+
+Coisas que uma empresa de verdade pediria, fora do escopo da versão de portfólio:
+entrada por WhatsApp/e-mail/Instagram, várias empresas no mesmo sistema
+(multi-tenant), login e permissões, adequação à LGPD e cobrança.
+
+## Decisões já tomadas
+
+- **Python + FastAPI:** linguagem mais usada com IA; FastAPI gera documentação da API sozinho.
+- **Salvar a mensagem antes de classificar:** se a IA falhar, nenhuma mensagem do cliente se perde.
+- **A IA só classifica, as regras ficam no código:** o comportamento do sistema não depende do humor do modelo.
+- **Interface para o classificador:** permite testar sem a API e trocar de modelo/fornecedor depois.
+- **Código em inglês, documentação em português:** padrão comum no mercado brasileiro.
