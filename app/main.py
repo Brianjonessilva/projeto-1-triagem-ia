@@ -1,10 +1,24 @@
 """Ponto de entrada da aplicação. Rode com: uv run uvicorn app.main:app --reload"""
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 
 from app import __version__
 from app.api.health import router as health_router
 from app.config import get_settings
+from app.db import create_db_engine, create_session_factory
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Roda uma vez ao ligar a aplicação (antes do yield) e uma vez ao desligar (depois)."""
+    engine = create_db_engine(get_settings())
+    app.state.session_factory = create_session_factory(engine)
+    yield
+    # Ao desligar, fecha as conexões abertas com o banco.
+    engine.dispose()
 
 
 def create_app() -> FastAPI:
@@ -17,6 +31,7 @@ def create_app() -> FastAPI:
             "Recebe mensagens de clientes, classifica assunto e prioridade com IA "
             "e encaminha para o departamento certo."
         ),
+        lifespan=lifespan,
     )
     app.include_router(health_router)
     return app
