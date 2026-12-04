@@ -104,3 +104,11 @@ entrada por WhatsApp/e-mail/Instagram, várias empresas no mesmo sistema
 - **A IA só classifica, as regras ficam no código:** o comportamento do sistema não depende do humor do modelo.
 - **Interface para o classificador:** permite testar sem a API e trocar de modelo/fornecedor depois.
 - **Código em inglês, documentação em português:** padrão comum no mercado brasileiro.
+- **`customer_name` obrigatório (etapa 2):** a resposta sugerida pela IA usa o nome para
+  cumprimentar o cliente; uma mensagem sem nome geraria uma resposta impessoal.
+- **Status como texto no banco, enum no Python (etapa 2):** a coluna é VARCHAR, então um
+  status novo não exige migration; no código, o tipo `MessageStatus` deixa o mypy pegar
+  erros de digitação.
+- **Banco em `127.0.0.1`, não `localhost` (etapa 2):** o Postgres local só aceita conexões
+  do próprio computador; no Windows, `localhost` tenta antes o IPv6 e a conexão travava
+  (detalhes no README, em "Problemas encontrados").
