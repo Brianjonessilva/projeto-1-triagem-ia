@@ -7,23 +7,27 @@ from fastapi import FastAPI
 
 from app import __version__
 from app.api.health import router as health_router
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.db import create_db_engine, create_session_factory
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Roda uma vez ao ligar a aplicação (antes do yield) e uma vez ao desligar (depois)."""
-    engine = create_db_engine(get_settings())
+    # Usa a configuração recebida pelo create_app (nos testes, a configuração de teste).
+    engine = create_db_engine(app.state.settings)
     app.state.session_factory = create_session_factory(engine)
     yield
     # Ao desligar, fecha as conexões abertas com o banco.
     engine.dispose()
 
 
-def create_app() -> FastAPI:
-    """Monta a aplicação. Ser uma função facilita criar apps separados nos testes."""
-    settings = get_settings()
+def create_app(settings: Settings | None = None) -> FastAPI:
+    """Monta a aplicação. Ser uma função facilita criar apps separados nos testes.
+
+    Sem argumento, lê a configuração do ambiente (.env). Os testes passam a própria.
+    """
+    settings = settings or get_settings()
     app = FastAPI(
         title=settings.app_name,
         version=__version__,
@@ -33,6 +37,7 @@ def create_app() -> FastAPI:
         ),
         lifespan=lifespan,
     )
+    app.state.settings = settings
     app.include_router(health_router)
     return app
 

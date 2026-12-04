@@ -18,8 +18,9 @@ def test_settings() -> Settings:
 
 @pytest.fixture
 def client(test_settings: Settings) -> Iterator[TestClient]:
-    app = create_app()
-    # Troca a configuração real pela de teste em todas as rotas que usam Depends(get_settings).
+    # A configuração de teste vale para a montagem da aplicação (engine do banco)...
+    app = create_app(test_settings)
+    # ...e para todas as rotas que usam Depends(get_settings).
     app.dependency_overrides[get_settings] = lambda: test_settings
     with TestClient(app) as test_client:
         yield test_client
