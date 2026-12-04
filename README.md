@@ -73,6 +73,30 @@ projeto-1-triagem-ia/
 └── pyproject.toml       # dependências e configuração das ferramentas
 ```
 
+## Problemas encontrados e como foram resolvidos
+
+### Conexão com o banco travando no Windows (etapa 2)
+
+**Sintoma:** ao testar o modelo `Message` no PostgreSQL de verdade, o script travou
+e nunca terminou, sem mostrar erro nenhum.
+
+**Investigação:** testei a conexão de duas formas, mudando só o endereço.
+Com `127.0.0.1` ela abriu em 0,02 s. Com `localhost`, demorou 5 s, e só não travou
+para sempre porque o teste tinha um tempo limite.
+
+**Causa:** no Windows, `localhost` tenta primeiro o endereço IPv6 (`::1`) e só depois
+o IPv4 (`127.0.0.1`). Por segurança, o Postgres do `docker-compose.yml` foi configurado
+para aceitar conexões só em `127.0.0.1`, o que impede outros aparelhos da rede de
+acessar o banco. A tentativa por `::1` ficava esperando uma resposta que não vinha.
+
+**Correção:**
+- O endereço padrão do banco passou a ser `127.0.0.1` (commit `fix: banco em 127.0.0.1 em vez de localhost`).
+- A conexão ganhou tempo limite de 5 s (`connect_timeout`): se o banco não responder,
+  a aplicação mostra um erro em vez de travar em silêncio.
+
+**Lição:** um ajuste de segurança (restringir a porta) mudou o comportamento de outra
+parte do sistema. Testar contra o banco real, e não só com testes sem banco, foi o que revelou o problema.
+
 ## Limitações conhecidas
 
 - Por enquanto existe só a fundação (rota `/health`). Recebimento de mensagens,
