@@ -1,9 +1,9 @@
 """Configuração da aplicação, lida de variáveis de ambiente (ou do arquivo .env)."""
 
 from functools import lru_cache
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -29,6 +29,30 @@ class Settings(BaseSettings):
     # Tempo máximo de cada tentativa de chamada à IA. O padrão do SDK é de 10 minutos,
     # longo demais para uma classificação.
     anthropic_timeout_seconds: float = Field(default=15.0, gt=0)
+
+    # Resiliência (etapa 4).
+    # Falhas temporárias seguidas antes de a mensagem ir para revisão humana (needs_review).
+    # Cada falha já inclui as 3 tentativas do SDK: o padrão 3 = até 9 chamadas à IA.
+    max_classification_failures: int = Field(default=3, ge=1)
+    # Mensagem `received` parada há mais que isto é órfã (a aplicação reiniciou antes de
+    # classificar) e entra no reprocessamento.
+    orphan_after_minutes: int = Field(default=10, ge=1)
+    # Mensagem `processing` há mais que isto é de um processo que morreu: outro pode retomar.
+    processing_lease_minutes: int = Field(default=10, ge=1)
+
+    @model_validator(mode="after")
+    def lease_outlasts_one_call(self) -> Self:
+        """O prazo da trava precisa passar das 3 tentativas do SDK (3 × timeout).
+
+        Senão, uma chamada normal perderia a trava no meio, e outro processo chamaria a IA
+        de novo para a mesma mensagem. Esperas pedidas pela API (retry-after) podem passar
+        disso; aí a cerca descarta a gravação atrasada.
+        """
+        if self.processing_lease_minutes * 60 <= self.anthropic_timeout_seconds * 3:
+            raise ValueError(
+                "PROCESSING_LEASE_MINUTES precisa ser maior que 3 × ANTHROPIC_TIMEOUT_SECONDS"
+            )
+        return self
 
 
 @lru_cache
