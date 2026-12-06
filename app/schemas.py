@@ -57,6 +57,9 @@ class MessageRead(BaseModel):
     subject: str | None
     suggested_reply: str | None
     department: Department | None
+    # Quem classificou (modelo de IA e versão do prompt). Nulos até a classificação.
+    model: str | None
+    prompt_version: str | None
     attempts: int
     last_error: str | None
     created_at: datetime
