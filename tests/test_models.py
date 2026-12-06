@@ -6,6 +6,7 @@ Os testes que gravam e leem do Postgres de verdade chegam junto com as rotas.
 from enum import StrEnum
 
 import pytest
+from sqlalchemy import String
 
 from app.db import Base
 from app.models import (  # importar app.models registra a tabela no Base.metadata
@@ -33,6 +34,8 @@ def test_message_table_has_all_columns() -> None:
         "subject",
         "suggested_reply",
         "department",
+        "model",
+        "prompt_version",
         "attempts",
         "last_error",
         "created_at",
@@ -45,8 +48,25 @@ def test_customer_data_is_required_and_classification_is_optional() -> None:
         assert not table.c[required].nullable, required
 
     # A IA só preenche estes campos depois; a mensagem precisa ser salva antes disso.
-    for optional in ("category", "priority", "subject", "suggested_reply", "department"):
+    optional_columns = (
+        "category",
+        "priority",
+        "subject",
+        "suggested_reply",
+        "department",
+        "model",
+        "prompt_version",
+    )
+    for optional in optional_columns:
         assert table.c[optional].nullable, optional
+
+
+def test_who_classified_columns_have_fixed_sizes() -> None:
+    # O tamanho também está na migration; se um mudar sem o outro, o `alembic check` acusa.
+    for column, length in (("model", 80), ("prompt_version", 20)):
+        column_type = table.c[column].type
+        assert isinstance(column_type, String), column
+        assert column_type.length == length, column
 
 
 def test_new_message_starts_as_received_with_zero_attempts() -> None:
