@@ -72,6 +72,12 @@ para os testes rodarem sem gastar com a API.
 - **Decisão:** a saída estruturada usa `messages.parse(output_format=...)`, que restringe a
   resposta ao schema e devolve o objeto já validado. O briefing falava em "tool use com schema
   JSON", que era a forma antiga de obter JSON; o `parse` é o caminho atual e mais simples.
+- **Teste manual com a API real (2026-12-06):** modelo `claude-haiku-5-5`, prompt v1, esforço `low`.
+  Cobrança → billing/medium (2,3 s); sistema fora do ar → technical_support/urgent (1,9 s);
+  tentativa de prompt injection → other/low (2,1 s), ou seja, a defesa funcionou. Nenhuma resposta
+  prometeu prazo nem reembolso, e o tempo limite de 15 s tem folga de sobra. O primeiro erro foi um
+  400 por falta de créditos na conta; por isso o erro da API passou a mostrar o tipo e a mensagem
+  devolvidos, não só o número do status.
 
 ### Etapa 4 — Resiliência
 Tempo limite e novas tentativas nas chamadas à IA. Se a IA cair, a mensagem fica
@@ -88,6 +94,10 @@ vai para `needs_review`. Testes que simulam cada falha.
 Um conjunto de 50 mensagens fictícias classificadas à mão. Um script compara o que
 a IA respondeu com o esperado e gera um relatório (acerto por categoria, onde ela
 mais erra). Serve para provar se uma mudança de prompt ou de modelo melhorou ou piorou.
+
+> **Anotado na etapa 3:** incluir cobrança duplicada no dataset e decidir se dinheiro cobrado
+> indevidamente deve ser prioridade `high`. Hoje o critério de `high` fala só em "impede o uso",
+> e por isso a IA classificou a cobrança como `medium`. Se o critério mudar, vira o prompt v2.
 
 - **Você aprende:** medir qualidade de IA com dados, em vez de "achar que funciona".
 
