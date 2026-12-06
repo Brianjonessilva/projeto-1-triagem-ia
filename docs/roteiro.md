@@ -69,11 +69,18 @@ Uma interface `Classifier` com duas implementações: a real (Claude) e uma fals
 para os testes rodarem sem gastar com a API.
 
 - **Você aprende:** integrar IA como *peça de software*, prompts, validação, testes com dublês.
+- **Decisão:** a saída estruturada usa `messages.parse(output_format=...)`, que restringe a
+  resposta ao schema e devolve o objeto já validado. O briefing falava em "tool use com schema
+  JSON", que era a forma antiga de obter JSON; o `parse` é o caminho atual e mais simples.
 
 ### Etapa 4 — Resiliência
 Tempo limite e novas tentativas nas chamadas à IA. Se a IA cair, a mensagem fica
 em `retry_pending` e pode ser reprocessada depois. Se a IA responder algo inválido,
 vai para `needs_review`. Testes que simulam cada falha.
+
+> **Atenção:** o SDK da Anthropic já repete sozinho até 2 vezes (timeout, 429, 5xx), e o
+> tempo limite de cada tentativa vem de `ANTHROPIC_TIMEOUT_SECONDS`. Esta etapa não deve criar
+> outra camada de tentativas por cima da do SDK, senão cada falha vira até 9 chamadas.
 
 - **Você aprende:** tratamento de falhas, o que o vídeo chama de "integrar uma tecnologia que você não controla".
 
