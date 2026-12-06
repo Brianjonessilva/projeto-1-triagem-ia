@@ -51,12 +51,11 @@ def test_detail_returns_what_was_saved_plus_what_the_database_filled(
     assert detail["customer_name"] == "Ana Souza"  # espaços removidos antes de salvar
     assert detail["customer_email"] == "ana@example.com"
     # Preenchidos pelo banco (server_default), não pelo cliente:
-    assert detail["status"] == "received"
     assert detail["attempts"] == 0
     assert detail["created_at"] is not None
-    # Classificação ainda vazia nesta etapa:
-    assert detail["category"] is None
-    assert detail["suggested_reply"] is None
+    # A classificação (testada em test_classification_pipeline.py) já rodou em segundo
+    # plano com o classificador falso:
+    assert detail["status"] == "classified"
 
 
 def test_post_returns_location_of_the_new_message(client: TestClient) -> None:

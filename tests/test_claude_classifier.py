@@ -21,6 +21,7 @@ from app.classification import (
     PROMPT_VERSION,
     Classification,
     ClassificationError,
+    UnavailableClassifier,
     load_prompt,
 )
 from app.claude_classifier import (
@@ -29,6 +30,7 @@ from app.claude_classifier import (
     MAX_RETRIES,
     MAX_TOKENS,
     ClaudeClassifier,
+    build_classifier,
     build_claude_classifier,
     describe_api_status_error,
 )
@@ -240,3 +242,21 @@ def test_build_uses_key_timeout_and_retries_from_settings() -> None:
 def test_timeout_must_be_positive() -> None:
     with pytest.raises(ValidationError):
         Settings(anthropic_timeout_seconds=0, _env_file=None)
+
+
+def test_build_classifier_without_key_returns_unavailable_instead_of_failing() -> None:
+    # A aplicação sobe sem chave; a falha aparece só na classificação, com o motivo.
+    settings = Settings(anthropic_api_key=None, anthropic_model="modelo-x", _env_file=None)
+
+    classifier = build_classifier(settings)
+
+    assert isinstance(classifier, UnavailableClassifier)
+    assert classifier.model == "modelo-x"
+    with pytest.raises(ClassificationError, match="chave da API não configurada"):
+        classifier.classify("texto", None)
+
+
+def test_build_classifier_with_key_returns_the_real_one() -> None:
+    settings = Settings(anthropic_api_key=SecretStr("chave-de-teste"), _env_file=None)
+
+    assert isinstance(build_classifier(settings), ClaudeClassifier)

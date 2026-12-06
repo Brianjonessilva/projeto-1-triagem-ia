@@ -15,6 +15,7 @@ from app.classification import (
     Classification,
     ClassificationError,
     Classifier,
+    UnavailableClassifier,
     build_user_message,
     first_name_of,
     load_prompt,
@@ -168,3 +169,15 @@ def test_fake_classifier_can_fail() -> None:
     with pytest.raises(ClassificationError, match="IA indisponível"):
         fake.classify("texto", None)
     assert fake.calls == [("texto", None)]
+
+
+# --- Classificador indisponível -------------------------------------------------------
+
+
+def test_unavailable_classifier_raises_the_reason() -> None:
+    classifier = UnavailableClassifier("chave da API não configurada", model="claude-haiku-5-5")
+
+    assert classifier.model == "claude-haiku-5-5"
+    assert classifier.prompt_version == PROMPT_VERSION
+    with pytest.raises(ClassificationError, match="chave da API não configurada"):
+        classifier.classify("texto", "Ana")

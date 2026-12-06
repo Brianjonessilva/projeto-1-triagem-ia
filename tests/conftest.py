@@ -8,8 +8,10 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
+from app.api.messages import get_classifier
 from app.config import Settings, get_settings
 from app.main import create_app
+from tests.fakes import FakeClassifier
 
 # Banco SÓ dos testes: "triagem_test", e não o "triagem" que você usa no dia a dia.
 # Os testes de integração apagam os dados, então nunca podem apontar para o banco
@@ -41,14 +43,24 @@ def test_settings() -> Settings:
         _env_file=None,
         environment="test",
         database_url=SecretStr(TEST_DATABASE_URL),
+        # Explícito: mesmo que ANTHROPIC_API_KEY exista no ambiente, os testes não usam.
+        anthropic_api_key=None,
     )
 
 
 @pytest.fixture
-def client(test_settings: Settings) -> Iterator[TestClient]:
+def fake_classifier() -> FakeClassifier:
+    return FakeClassifier()
+
+
+@pytest.fixture
+def client(test_settings: Settings, fake_classifier: FakeClassifier) -> Iterator[TestClient]:
     # A configuração de teste vale para a montagem da aplicação (engine do banco)...
     app = create_app(test_settings)
     # ...e para todas as rotas que usam Depends(get_settings).
     app.dependency_overrides[get_settings] = lambda: test_settings
+    # A classificação em segundo plano usa o classificador falso: nenhum teste chama a IA.
+    # O teste pega o mesmo objeto pela fixture `fake_classifier` para configurar ou conferir.
+    app.dependency_overrides[get_classifier] = lambda: fake_classifier
     with TestClient(app) as test_client:
         yield test_client
