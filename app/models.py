@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from enum import StrEnum
 
-from sqlalchemy import DateTime, Enum, String, Text, func
+from sqlalchemy import DateTime, Enum, Index, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
@@ -13,10 +13,12 @@ from app.db import Base
 class MessageStatus(StrEnum):
     """Etapas por que uma mensagem passa. Toda mensagem nasce `received`.
 
-    `retry_pending` e `needs_review` entram em uso na etapa 4 (resiliência).
+    `processing`, `retry_pending` e `needs_review` entram em uso na etapa 4 (resiliência).
     """
 
     RECEIVED = "received"
+    # Reservada por um processo que está chamando a IA agora (a trava da etapa 4).
+    PROCESSING = "processing"
     CLASSIFIED = "classified"
     RETRY_PENDING = "retry_pending"
     NEEDS_REVIEW = "needs_review"
@@ -74,6 +76,10 @@ def text_enum(enum_class: type[StrEnum], length: int) -> Enum:
 
 class Message(Base):
     __tablename__ = "messages"
+    # O reprocessamento procura por status e pela data da última mudança ("retry_pending",
+    # "received há mais de N minutos"). O índice composto também atende o filtro só por
+    # status (é a primeira coluna), então substitui o índice simples de status.
+    __table_args__ = (Index("ix_messages_status_updated_at", "status", "updated_at"),)
 
     # UUID em vez de 1, 2, 3...: não revela quantas mensagens existem e não deixa
     # alguém adivinhar o id da mensagem de outro cliente.
@@ -89,7 +95,6 @@ class Message(Base):
         text_enum(MessageStatus, 20),
         default=MessageStatus.RECEIVED,
         server_default=MessageStatus.RECEIVED.value,
-        index=True,
     )
 
     # Preenchidos pela classificação. Nulos até a mensagem ser classificada.
@@ -109,6 +114,13 @@ class Message(Base):
     # Controle de falhas.
     attempts: Mapped[int] = mapped_column(default=0, server_default="0")
     last_error: Mapped[str | None] = mapped_column(Text)
+
+    # Horário em que um processo reservou a mensagem (status `processing`). Serve de trava
+    # com prazo: se o processo morrer, outro retoma depois de PROCESSING_LEASE_MINUTES. E de
+    # "cerca": só grava o resultado quem ainda tem este mesmo horário.
+    processing_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Quando uma pessoa encaminhou a mensagem (status `routed`, PATCH /messages/{id}/route).
+    routed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     # Datas com fuso horário. O valor inicial (server_default) é preenchido pelo banco.
     # created_at tem índice porque a listagem ordena das mais novas para as mais antigas.
