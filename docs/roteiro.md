@@ -62,7 +62,7 @@ Validação dos dados de entrada e testes de integração com banco.
 - **Você aprende:** modelagem de dados, migrations, Docker Compose, testes de integração.
 - **O recrutador vê:** API validada, banco versionado por migrations e CI que testa contra um Postgres de verdade e barra modelo alterado sem migration.
 
-### Etapa 3 — Classificação com IA
+### Etapa 3 — Classificação com IA ✅
 Integração com o Claude pedindo saída estruturada (JSON). Validação da resposta
 com Pydantic. Regras de negócio no código (categoria → departamento).
 Uma interface `Classifier` com duas implementações: a real (Claude) e uma falsa
@@ -87,6 +87,15 @@ vai para `needs_review`. Testes que simulam cada falha.
 > **Atenção:** o SDK da Anthropic já repete sozinho até 2 vezes (timeout, 429, 5xx), e o
 > tempo limite de cada tentativa vem de `ANTHROPIC_TIMEOUT_SECONDS`. Esta etapa não deve criar
 > outra camada de tentativas por cima da do SDK, senão cada falha vira até 9 chamadas.
+
+> **Anotado na etapa 3 (revisão da T5):**
+> - Duas execuções ao mesmo tempo para a mesma mensagem podem chamar a IA duas vezes. Ao
+>   reprocessar, travar a linha (`SELECT ... FOR UPDATE SKIP LOCKED`) ou marcar a mensagem como
+>   "em processamento" antes de chamar a IA.
+> - Mensagem órfã: se a aplicação reiniciar entre o 201 e a tarefa, ela fica `received` sem
+>   tentativa. Prever o reprocessamento das `received` antigas.
+> - Erro de configuração (sem chave) não se resolve tentando de novo: decidir se ele conta
+>   em `attempts` ou ganha um tratamento próprio.
 
 - **Você aprende:** tratamento de falhas, o que o vídeo chama de "integrar uma tecnologia que você não controla".
 
@@ -152,4 +161,14 @@ entrada por WhatsApp/e-mail/Instagram, várias empresas no mesmo sistema
   português é de exibição e pode mudar; o código no banco, não. A tela (etapa 6) traduz.
 - **Regra categoria → departamento no código, não no prompt (etapa 3):** `app/routing.py`.
   Um teste quebra se uma categoria nova for criada sem departamento.
-
+- **Classificação em segundo plano (etapa 3):** o `POST /messages` responde na hora e a IA roda
+  depois, no `BackgroundTasks`. A tarefa abre a própria sessão do banco, porque a da requisição
+  já fechou quando a resposta saiu.
+- **Sem chave, a API continua de pé (etapa 3):** o classificador é montado uma vez, na criação
+  da aplicação. Sem `ANTHROPIC_API_KEY`, entra um classificador "indisponível", e cada mensagem
+  registra o motivo em `last_error`, em vez de o POST falhar.
+- **Falha na etapa 3 não muda o status:** a mensagem continua `received`, com `attempts` e
+  `last_error`. Os status `retry_pending` e `needs_review` são decisão da etapa 4. `attempts`
+  conta só as tentativas que falharam.
+- **Erro inesperado sem texto do cliente (etapa 3):** o `last_error` guarda só o tipo do erro
+  (ex.: `RuntimeError`), porque a mensagem da exceção pode conter o conteúdo enviado.
