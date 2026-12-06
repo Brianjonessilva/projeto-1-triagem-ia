@@ -117,3 +117,10 @@ entrada por WhatsApp/e-mail/Instagram, várias empresas no mesmo sistema
   passam pela mesma fila de mudanças, versionada no Git.
 - **URL do banco fora do `alembic.ini` (etapa 2):** o Alembic lê a mesma `DATABASE_URL` da
   aplicação. Uma fonte só da verdade, e a senha não vai para o Git.
+- **Esquemas da API separados dos modelos do banco (etapa 2):** `app/schemas.py` define o
+  que entra e sai pela API; `app/models.py`, o que a tabela guarda. O cliente não consegue
+  definir `status` ou `attempts`, e um campo extra é recusado com 422 (`extra="forbid"`).
+- **Consultas num módulo próprio (etapa 2):** `app/repository.py` concentra o SQL. As rotas
+  cuidam só de HTTP, e a classificação da etapa 3 reaproveita as mesmas funções.
+- **Paginação por `limit`/`offset`, com teto de 100 (etapa 2):** simples de usar e de testar.
+  A ordenação por `created_at` + `id` evita que uma mensagem apareça em duas páginas.

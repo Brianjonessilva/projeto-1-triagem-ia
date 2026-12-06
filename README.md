@@ -49,6 +49,39 @@ Depois abra:
 - <http://localhost:8000/health>: confirma que a aplicação está no ar
 - <http://localhost:8000/docs>: documentação interativa da API
 
+## Endpoints
+
+| Método e rota | O que faz | Respostas |
+|---|---|---|
+| `POST /messages` | Recebe e salva a mensagem de um cliente | 201 com `id` e `status: received`; 422 se os dados forem inválidos |
+| `GET /messages` | Lista as mensagens, mais novas primeiro | 200 com `items`, `total`, `limit`, `offset` |
+| `GET /messages/{id}` | Detalhe de uma mensagem | 200; 404 se não existir; 422 se o id não for UUID |
+| `GET /health` | Diz se a aplicação está no ar | 200 |
+
+Filtros da listagem (todos opcionais): `status`, `category`, `priority`.
+Paginação: `limit` (1 a 100, padrão 20) e `offset` (padrão 0).
+
+Exemplo (terminal Linux, macOS ou Git Bash):
+
+```bash
+curl -i -X POST http://localhost:8000/messages \
+  -H "Content-Type: application/json" \
+  -d '{
+    "customer_name": "Ana Souza",
+    "customer_email": "ana@example.com",
+    "content": "Meu pedido chegou com defeito."
+  }'
+```
+
+No Windows (PowerShell), use `curl.exe` no lugar de `curl`, porque lá `curl` é um apelido
+de outro comando (`Invoke-WebRequest`). Ou teste pelo `/docs`, no botão **Try it out**.
+
+A resposta vem com o cabeçalho `Location: /messages/<id>`, o endereço da mensagem criada.
+
+Regras de validação: `customer_name` com 1 a 120 caracteres, `customer_email` em formato
+válido, `content` com 1 a 5000 caracteres (espaços nas pontas são removidos antes de contar).
+Campos que a API não conhece, como `status`, são recusados com 422.
+
 ## Como rodar os testes
 
 ```bash
@@ -68,8 +101,11 @@ projeto-1-triagem-ia/
 │   ├── config.py        # configuração via variáveis de ambiente
 │   ├── db.py            # conexão com o banco (SQLAlchemy)
 │   ├── models.py        # tabelas do banco (modelo Message)
+│   ├── schemas.py       # formatos de entrada e saída da API (validação)
+│   ├── repository.py    # consultas ao banco (criar, buscar, listar mensagens)
 │   └── api/
-│       └── health.py    # rota /health
+│       ├── health.py    # rota /health
+│       └── messages.py  # rotas /messages
 ├── migrations/          # histórico de mudanças do banco (Alembic)
 │   └── versions/        # uma migration por arquivo, em ordem de data
 ├── tests/               # testes automatizados
@@ -107,8 +143,12 @@ parte do sistema. Testar contra o banco real, e não só com testes sem banco, f
 
 ## Limitações conhecidas
 
-- Por enquanto existe só a fundação (rota `/health`). Recebimento de mensagens,
-  banco de dados e classificação com IA chegam nas próximas etapas.
+- A classificação com IA ainda não existe (etapa 3): toda mensagem fica como `received`.
+- As rotas de leitura (`GET /messages`) não têm autenticação e expõem dados de clientes
+  (nome, e-mail, texto). Não publique a API assim; o acesso protegido chega com o painel (etapa 6).
+- A paginação usa `limit`/`offset`, simples e suficiente para o volume deste projeto.
+  Com milhões de linhas, páginas muito distantes ficam lentas; aí o caminho seria
+  paginação por cursor (continuar a partir do último item visto).
 
 ## Autor
 
