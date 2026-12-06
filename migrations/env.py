@@ -15,7 +15,10 @@ from app.db import Base
 config = context.config
 
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    # disable_existing_loggers=False: o padrão (True) desliga todo logger que já existe.
+    # Quando a migration roda dentro de outro processo (os testes de integração chamam
+    # `command.upgrade`), os logs da aplicação sumiriam em silêncio.
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 # Os modelos que o --autogenerate compara com o banco para escrever a migration.
 target_metadata = Base.metadata
