@@ -25,6 +25,11 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+# --strict-markers: marca escrita errada (ex.: "integraton") vira erro, não passa batido.
+addopts = "--strict-markers"
+markers = [
+    "integration: precisa do Postgres de teste (docker compose up -d --wait)",
+]
 
 [tool.ruff]
 line-length = 100
