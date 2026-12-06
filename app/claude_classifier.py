@@ -22,6 +22,7 @@ from app.classification import (
     Classification,
     ClassificationError,
     Classifier,
+    FailureKind,
     UnavailableClassifier,
     build_user_message,
     load_prompt,
@@ -67,29 +68,69 @@ class ClaudeClassifier:
             # `from None`: a exceção original carrega o texto recusado, que pode ter o nome
             # do cliente. Assim ele não aparece no last_error nem no traceback dos logs.
             raise ClassificationError(
-                f"resposta fora do formato: {describe_validation_error(exc)}"
+                f"resposta fora do formato: {describe_validation_error(exc)}",
+                kind=FailureKind.INVALID,
             ) from None
         # Do mais específico para o mais geral: APITimeoutError é um tipo de
         # APIConnectionError, e RateLimitError/AuthenticationError são APIStatusError.
         except APITimeoutError as exc:
-            raise ClassificationError("tempo limite esgotado ao chamar a IA") from exc
+            raise ClassificationError(
+                "tempo limite esgotado ao chamar a IA", kind=FailureKind.TRANSIENT
+            ) from exc
         except APIConnectionError as exc:
-            raise ClassificationError("falha de conexão com a IA") from exc
+            raise ClassificationError(
+                "falha de conexão com a IA", kind=FailureKind.TRANSIENT
+            ) from exc
         except RateLimitError as exc:
-            raise ClassificationError("limite de uso da IA atingido (429)") from exc
+            raise ClassificationError(
+                "limite de uso da IA atingido (429)", kind=FailureKind.TRANSIENT
+            ) from exc
         except AuthenticationError as exc:
-            raise ClassificationError("chave da API recusada (401)") from exc
+            raise ClassificationError(
+                "chave da API recusada (401)", kind=FailureKind.CONFIG
+            ) from exc
         except APIStatusError as exc:
-            raise ClassificationError(describe_api_status_error(exc)) from exc
+            raise ClassificationError(
+                describe_api_status_error(exc), kind=failure_kind_for_status(exc.status_code)
+            ) from exc
 
         # Confere por que a resposta terminou antes de ler o conteúdo.
         if response.stop_reason == "refusal":
-            raise ClassificationError("a IA recusou classificar a mensagem")
+            raise ClassificationError(
+                "a IA recusou classificar a mensagem", kind=FailureKind.INVALID
+            )
         if response.stop_reason == "max_tokens":
-            raise ClassificationError("resposta cortada pelo limite de tokens")
+            raise ClassificationError(
+                "resposta cortada pelo limite de tokens", kind=FailureKind.INVALID
+            )
         if response.parsed_output is None:
-            raise ClassificationError("resposta sem a classificação estruturada")
+            raise ClassificationError(
+                "resposta sem a classificação estruturada", kind=FailureKind.INVALID
+            )
         return response.parsed_output
+
+
+# Os mesmos status que o SDK já repete sozinho (conferido no código do SDK 2.17):
+# 408 (tempo esgotado), 409 (conflito/trava), 429 (limite de uso) e todo 5xx (inclui 529,
+# sobrecarga). Se ainda falharam depois das 3 tentativas do SDK, a IA está indisponível agora.
+TRANSIENT_STATUSES: Final = frozenset({408, 409, 429})
+
+
+def failure_kind_for_status(status: int) -> FailureKind:
+    """Tipo da falha a partir do status HTTP que a API devolveu.
+
+    - 408, 409, 429 e 5xx: temporária (a IA pode voltar sozinha).
+    - 413: texto grande demais, problema desta mensagem.
+    - Os demais 4xx (400, 401, 402, 403, 404, 422...): configuração. Em geral valem para
+      todas as mensagens: chave, créditos (veio como 400 no teste manual), modelo, pedido
+      mal montado. A etapa 4 protege contra uma mensagem que cause 400 sozinha
+      ("mensagem envenenada"): o reprocessamento testa outra antes de concluir que é o sistema.
+    """
+    if status in TRANSIENT_STATUSES or status >= 500:
+        return FailureKind.TRANSIENT
+    if status == 413:
+        return FailureKind.INVALID
+    return FailureKind.CONFIG
 
 
 def describe_validation_error(exc: ValidationError) -> str:
@@ -135,7 +176,7 @@ def build_claude_classifier(settings: Settings) -> ClaudeClassifier:
     (como um login do `ant auth login`): a aplicação se comporta igual em qualquer lugar.
     """
     if settings.anthropic_api_key is None:
-        raise ClassificationError("chave da API não configurada")
+        raise ClassificationError("chave da API não configurada", kind=FailureKind.CONFIG)
     client = Anthropic(
         api_key=settings.anthropic_api_key.get_secret_value(),
         timeout=settings.anthropic_timeout_seconds,

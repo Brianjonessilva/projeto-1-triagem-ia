@@ -5,6 +5,7 @@ falso dos testes são trocáveis: quem chama não sabe qual dos dois está do ou
 """
 
 import re
+from enum import StrEnum
 from pathlib import Path
 from typing import Protocol
 
@@ -33,11 +34,30 @@ class Classification(BaseModel):
     suggested_reply: str = Field(min_length=1, max_length=1000)
 
 
+class FailureKind(StrEnum):
+    """Por que a classificação falhou. Decide o que o pipeline faz com a mensagem (etapa 4)."""
+
+    # A IA estava indisponível e pode voltar sozinha (tempo esgotado, conexão, 429, 5xx).
+    # Só chega aqui depois que o SDK já tentou 3 vezes.
+    TRANSIENT = "transient"
+    # O problema é com ESTA mensagem: resposta fora do formato, recusa, texto grande demais.
+    # Tentar de novo não muda o resultado.
+    INVALID = "invalid"
+    # O problema é do SISTEMA, não da mensagem: sem chave, chave recusada, sem créditos,
+    # modelo inexistente. Vale para todas as mensagens até alguém arrumar.
+    CONFIG = "config"
+
+
 class ClassificationError(Exception):
     """A classificação falhou (IA fora do ar, resposta fora do formato, sem chave...).
 
     O pipeline grava a mensagem do erro em `last_error`; ela não pode conter dado pessoal.
+    `kind` é obrigatório: quem lança precisa dizer que tipo de falha é.
     """
+
+    def __init__(self, message: str, *, kind: FailureKind) -> None:
+        super().__init__(message)
+        self.kind = kind
 
 
 class Classifier(Protocol):
@@ -66,7 +86,7 @@ class UnavailableClassifier:
         self.prompt_version = PROMPT_VERSION
 
     def classify(self, content: str, first_name: str | None) -> Classification:
-        raise ClassificationError(self.reason)
+        raise ClassificationError(self.reason, kind=FailureKind.CONFIG)
 
 
 def first_name_of(customer_name: str) -> str | None:
