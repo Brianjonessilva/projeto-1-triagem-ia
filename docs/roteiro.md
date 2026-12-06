@@ -78,6 +78,9 @@ para os testes rodarem sem gastar com a API.
   prometeu prazo nem reembolso, e o tempo limite de 15 s tem folga de sobra. O primeiro erro foi um
   400 por falta de créditos na conta; por isso o erro da API passou a mostrar o tipo e a mensagem
   devolvidos, não só o número do status.
+- **Teste manual de ponta a ponta (2026-12-06):** POST pela documentação interativa respondeu 201
+  `received`; o GET em seguida mostrou `classified`, `billing`/`medium`, departamento `finance` e a
+  resposta sugerida, sem prometer prazo nem estorno. Prints na seção "Demonstração" do README.
 
 ### Etapa 4 — Resiliência
 Tempo limite e novas tentativas nas chamadas à IA. Se a IA cair, a mensagem fica

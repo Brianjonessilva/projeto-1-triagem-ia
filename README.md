@@ -18,6 +18,16 @@ triagem, sem tirar a pessoa do processo: a IA classifica e sugere, a equipe revi
 O foco do projeto não é só "chamar uma IA", e sim construir um software que continua
 funcionando quando a IA erra ou sai do ar, e que mede com dados se ela está acertando.
 
+## Demonstração
+
+O `POST /messages` responde `201` na hora, com `status: received`. Logo depois, a IA classifica
+a mensagem em segundo plano, e o `GET` já mostra a mensagem `classified`, encaminhada para o
+departamento certo e com a resposta sugerida (dados fictícios).
+
+![POST /messages respondendo 201 com status received](docs/img/teste-post-201.png)
+
+![GET /messages/{id} com a mensagem classificada como billing, departamento finance](docs/img/teste-get-classificado.png)
+
 ## Tecnologias
 
 | Para quê | O quê |
