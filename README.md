@@ -6,7 +6,7 @@ Sistema que recebe mensagens de clientes, usa IA (Claude) para identificar o ass
 e a prioridade de cada uma e encaminha o atendimento para o departamento certo,
 com uma sugestão de resposta que uma pessoa revisa antes de enviar.
 
-> 🚧 **Em construção — etapa 1 de 7 (fundação).** Veja o [roteiro do projeto](docs/roteiro.md).
+> 🚧 **Em construção — etapa 2 de 7 concluída (banco de dados e API de mensagens).** Próxima: classificação com IA. Veja o [roteiro do projeto](docs/roteiro.md).
 
 ## Problema que resolve
 
@@ -85,12 +85,22 @@ Campos que a API não conhece, como `status`, são recusados com 422.
 ## Como rodar os testes
 
 ```bash
-uv run pytest             # testes
-uv run ruff check .       # estilo
+docker compose up -d --wait        # os testes de integração precisam do Postgres
+uv run pytest                      # todos os testes
+uv run pytest -m "not integration" # só os rápidos, sem banco
+uv run ruff check .                # estilo
 uv run mypy app tests migrations   # tipos
 ```
 
-Os mesmos comandos rodam automaticamente no GitHub a cada push (veja `.github/workflows/ci.yml`).
+Os testes de integração usam um banco separado, `triagem_test`, criado sozinho na primeira
+vez. Ele é esvaziado a cada teste, então seus dados do banco `triagem` nunca são tocados.
+Se o Postgres estiver desligado, esses testes aparecem como *skipped* (pulados) no seu
+computador; no CI, banco fora do ar é falha.
+
+No GitHub, a cada push, o CI sobe um PostgreSQL de verdade e roda, nesta ordem: estilo,
+tipos, `alembic upgrade head` (migrations do zero), `alembic check` (modelo alterado sem
+migration quebra o CI), `downgrade base` + `upgrade head` (o caminho de volta funciona)
+e todos os testes. Veja `.github/workflows/ci.yml`.
 
 ## Estrutura
 

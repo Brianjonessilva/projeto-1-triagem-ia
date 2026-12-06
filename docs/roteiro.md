@@ -54,12 +54,13 @@ estilo (Ruff) e de tipos (mypy), e pipeline de CI no GitHub Actions.
 - **Você aprende:** organização de projeto Python, FastAPI, injeção de dependência, pytest, CI.
 - **O recrutador vê:** projeto que roda com poucos comandos e testes rodando a cada push.
 
-### Etapa 2 — Banco de dados e API de mensagens
+### Etapa 2 — Banco de dados e API de mensagens ✅
 PostgreSQL via Docker Compose, SQLAlchemy, migrations com Alembic.
 Endpoints para receber uma mensagem, listar (com filtros) e ver detalhes.
 Validação dos dados de entrada e testes de integração com banco.
 
 - **Você aprende:** modelagem de dados, migrations, Docker Compose, testes de integração.
+- **O recrutador vê:** API validada, banco versionado por migrations e CI que testa contra um Postgres de verdade e barra modelo alterado sem migration.
 
 ### Etapa 3 — Classificação com IA
 Integração com o Claude pedindo saída estruturada (JSON). Validação da resposta
@@ -124,3 +125,6 @@ entrada por WhatsApp/e-mail/Instagram, várias empresas no mesmo sistema
   cuidam só de HTTP, e a classificação da etapa 3 reaproveita as mesmas funções.
 - **Paginação por `limit`/`offset`, com teto de 100 (etapa 2):** simples de usar e de testar.
   A ordenação por `created_at` + `id` evita que uma mensagem apareça em duas páginas.
+- **Testes de integração num banco separado (etapa 2):** `triagem_test`, criado pelas
+  migrations e esvaziado a cada teste. No computador, sem Postgres, esses testes são pulados;
+  no CI, viram falha, para o CI nunca ficar verde sem ter testado o banco.
