@@ -9,10 +9,11 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app import repository
 from app.classification import Classifier
+from app.config import Settings, get_settings
 from app.db import get_session, get_session_factory
 from app.models import Category, MessageStatus, Priority
 from app.schemas import MessageCreate, MessageCreated, MessagePage, MessageRead
-from app.services.classification import classify_message
+from app.services.classification import ClassificationPolicy, classify_message
 
 router = APIRouter(prefix="/messages", tags=["messages"])
 
@@ -35,6 +36,7 @@ def create_message(
     background_tasks: BackgroundTasks,
     classifier: Annotated[Classifier, Depends(get_classifier)],
     session_factory: Annotated[sessionmaker[Session], Depends(get_session_factory)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> MessageCreated:
     """Recebe a mensagem de um cliente, salva e agenda a classificação.
 
@@ -42,7 +44,8 @@ def create_message(
     que a resposta sai, então o cliente recebe o 201 na hora, com `status: received`.
     """
     message = repository.create_message(session, data)
-    background_tasks.add_task(classify_message, session_factory, classifier, message.id)
+    policy = ClassificationPolicy.from_settings(settings)
+    background_tasks.add_task(classify_message, session_factory, classifier, message.id, policy)
     # Padrão REST: o 201 vem com o endereço do que foi criado no cabeçalho Location.
     # url_path_for monta o caminho a partir do nome da rota de detalhe, sem repetir
     # "/messages/" à mão: se o prefixo mudar um dia, o Location acompanha.
