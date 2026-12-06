@@ -25,10 +25,12 @@ from app.classification import (
 )
 from app.claude_classifier import (
     EFFORT,
+    MAX_API_MESSAGE_CHARS,
     MAX_RETRIES,
     MAX_TOKENS,
     ClaudeClassifier,
     build_claude_classifier,
+    describe_api_status_error,
 )
 from app.config import Settings
 from tests.fakes import default_classification
@@ -158,6 +160,56 @@ def test_sdk_errors_become_classification_error(error: Exception, expected: str)
         make_classifier(FakeMessages(error=error)).classify("texto", None)
     assert str(info.value) == expected
     assert info.value.__cause__ is error  # a causa fica guardada para o log
+
+
+def api_error_body(error_type: str, message: str) -> dict[str, object]:
+    """Corpo de erro no formato que a API da Anthropic devolve."""
+    return {"type": "error", "error": {"type": error_type, "message": message}}
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "expected"),
+    [
+        # O caso real do teste manual: um 400 que era falta de créditos, não pedido errado.
+        (
+            400,
+            api_error_body("invalid_request_error", "Your credit balance is too low"),
+            "erro da API da IA (400 invalid_request_error: Your credit balance is too low)",
+        ),
+        (
+            529,
+            api_error_body("overloaded_error", "Overloaded"),
+            "erro da API da IA (529 overloaded_error: Overloaded)",
+        ),
+        # Corpo fora do formato esperado: fica só o status, sem quebrar.
+        (500, None, "erro da API da IA (500)"),
+        (502, "<html>Bad Gateway</html>", "erro da API da IA (502)"),
+        (500, {"error": "texto solto"}, "erro da API da IA (500)"),
+        (500, {"error": {"message": "sem tipo"}}, "erro da API da IA (500 sem tipo)"),
+        (500, {"error": {"type": "api_error"}}, "erro da API da IA (500 api_error)"),
+    ],
+)
+def test_api_status_error_includes_type_and_message(
+    status: int, body: object, expected: str
+) -> None:
+    error = APIStatusError("erro", response=httpx2.Response(status, request=REQUEST), body=body)
+    with pytest.raises(ClassificationError) as info:
+        make_classifier(FakeMessages(error=error)).classify("texto", None)
+    assert str(info.value) == expected
+    assert info.value.__cause__ is error
+
+
+def test_long_api_message_is_truncated() -> None:
+    error = APIStatusError(
+        "erro",
+        response=httpx2.Response(400, request=REQUEST),
+        body=api_error_body("invalid_request_error", "x" * 500),
+    )
+    message = describe_api_status_error(error)
+    assert (
+        message
+        == f"erro da API da IA (400 invalid_request_error: {'x' * MAX_API_MESSAGE_CHARS}...)"
+    )
 
 
 # --- Montagem a partir do Settings ----------------------------------------------------

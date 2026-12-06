@@ -78,7 +78,7 @@ class ClaudeClassifier:
         except AuthenticationError as exc:
             raise ClassificationError("chave da API recusada (401)") from exc
         except APIStatusError as exc:
-            raise ClassificationError(f"erro da API da IA ({exc.status_code})") from exc
+            raise ClassificationError(describe_api_status_error(exc)) from exc
 
         # Confere por que a resposta terminou antes de ler o conteúdo.
         if response.stop_reason == "refusal":
@@ -97,6 +97,33 @@ def describe_validation_error(exc: ValidationError) -> str:
         for error in exc.errors(include_input=False, include_url=False)
     ]
     return "; ".join(parts)
+
+
+# A mensagem da API pode ser longa; o last_error guarda só o começo dela.
+MAX_API_MESSAGE_CHARS = 200
+
+
+def describe_api_status_error(exc: APIStatusError) -> str:
+    """Status, tipo e mensagem que a API devolveu (ex.: "400 invalid_request_error: ...").
+
+    Só o número do status não ajuda: um 400 tanto pode ser pedido mal formado quanto falta
+    de créditos na conta. O corpo do erro da API tem a forma
+    `{"type": "error", "error": {"type": ..., "message": ...}}`; se vier diferente disso,
+    fica só o status.
+    """
+    detail = ""
+    body = exc.body
+    error = body.get("error") if isinstance(body, dict) else None
+    if isinstance(error, dict):
+        error_type = error.get("type")
+        message = error.get("message")
+        if isinstance(error_type, str) and error_type:
+            detail += f" {error_type}"
+        if isinstance(message, str) and message:
+            if len(message) > MAX_API_MESSAGE_CHARS:
+                message = message[:MAX_API_MESSAGE_CHARS] + "..."
+            detail += f": {message}" if detail else f" {message}"
+    return f"erro da API da IA ({exc.status_code}{detail})"
 
 
 def build_claude_classifier(settings: Settings) -> ClaudeClassifier:
