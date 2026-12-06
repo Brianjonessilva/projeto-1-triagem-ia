@@ -68,16 +68,18 @@ def build_user_message(content: str, first_name: str | None) -> str:
     """Monta a mensagem do usuário com o texto do cliente isolado entre delimitadores.
 
     O nome também é escrito pelo cliente, então fica dentro dos delimitadores. Se o cliente
-    escrever o delimitador de fechamento (em qualquer caixa ou com espaços), ele é
-    neutralizado: assim o texto não consegue "sair" da área de conteúdo e se passar por
-    instrução.
+    escrever um delimitador (abertura ou fechamento, em qualquer caixa ou com espaços), ele
+    é neutralizado: o texto não consegue "sair" da área de conteúdo para se passar por
+    instrução, nem simular um bloco novo com outro "Primeiro nome".
     """
     name = _neutralize(first_name) if first_name else "(não informado)"
     return f"{OPEN_TAG}\nPrimeiro nome: {name}\nMensagem:\n{_neutralize(content)}\n{CLOSE_TAG}"
 
 
-_CLOSE_TAG_PATTERN = re.compile(r"<\s*/\s*customer_message\s*>", re.IGNORECASE)
+# Pega <customer_message> e </customer_message>, com espaços e em qualquer caixa.
+# O grupo 1 guarda a barra ("/" no fechamento, vazio na abertura).
+_TAG_PATTERN = re.compile(r"<\s*(/?)\s*customer_message\s*>", re.IGNORECASE)
 
 
 def _neutralize(text: str) -> str:
-    return _CLOSE_TAG_PATTERN.sub("[/customer_message]", text)
+    return _TAG_PATTERN.sub(r"[\1customer_message]", text)
