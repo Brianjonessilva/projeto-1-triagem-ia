@@ -25,7 +25,7 @@ jobs:
           uv run ruff format --check .
 
       - name: Tipos (mypy)
-        run: uv run mypy app tests
+        run: uv run mypy app tests migrations
 
       - name: Testes (pytest)
         run: uv run pytest
