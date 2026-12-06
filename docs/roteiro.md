@@ -112,3 +112,8 @@ entrada por WhatsApp/e-mail/Instagram, várias empresas no mesmo sistema
 - **Banco em `127.0.0.1`, não `localhost` (etapa 2):** o Postgres local só aceita conexões
   do próprio computador; no Windows, `localhost` tenta antes o IPv6 e a conexão travava
   (detalhes no README, em "Problemas encontrados").
+- **Banco criado só por migrations (etapa 2):** a tabela nasce do `alembic upgrade head`, nunca
+  do `Base.metadata.create_all()`. Assim o banco do seu computador, o do CI e o de produção
+  passam pela mesma fila de mudanças, versionada no Git.
+- **URL do banco fora do `alembic.ini` (etapa 2):** o Alembic lê a mesma `DATABASE_URL` da
+  aplicação. Uma fonte só da verdade, e a senha não vai para o Git.

@@ -39,6 +39,8 @@ git clone https://github.com/Brianjonessilva/projeto-1-triagem-ia.git
 cd projeto-1-triagem-ia
 cp .env.example .env      # no Windows (PowerShell): copy .env.example .env
 uv sync                   # cria o ambiente e instala as dependências
+docker compose up -d --wait   # sobe o PostgreSQL e espera ficar pronto (Docker Desktop aberto)
+uv run alembic upgrade head   # cria as tabelas no banco
 uv run uvicorn app.main:app --reload
 ```
 
@@ -52,7 +54,7 @@ Depois abra:
 ```bash
 uv run pytest             # testes
 uv run ruff check .       # estilo
-uv run mypy app tests     # tipos
+uv run mypy app tests migrations   # tipos
 ```
 
 Os mesmos comandos rodam automaticamente no GitHub a cada push (veja `.github/workflows/ci.yml`).
@@ -64,12 +66,18 @@ projeto-1-triagem-ia/
 ├── app/
 │   ├── main.py          # monta a aplicação FastAPI
 │   ├── config.py        # configuração via variáveis de ambiente
+│   ├── db.py            # conexão com o banco (SQLAlchemy)
+│   ├── models.py        # tabelas do banco (modelo Message)
 │   └── api/
 │       └── health.py    # rota /health
+├── migrations/          # histórico de mudanças do banco (Alembic)
+│   └── versions/        # uma migration por arquivo, em ordem de data
 ├── tests/               # testes automatizados
 ├── docs/
 │   └── roteiro.md       # etapas e decisões do projeto
 ├── .env.example         # modelo das variáveis de ambiente (sem segredos)
+├── alembic.ini          # configuração do Alembic
+├── docker-compose.yml   # PostgreSQL para desenvolvimento
 └── pyproject.toml       # dependências e configuração das ferramentas
 ```
 
