@@ -38,6 +38,8 @@ def test_message_table_has_all_columns() -> None:
         "prompt_version",
         "attempts",
         "last_error",
+        "processing_started_at",
+        "routed_at",
         "created_at",
         "updated_at",
     }
@@ -56,6 +58,9 @@ def test_customer_data_is_required_and_classification_is_optional() -> None:
         "department",
         "model",
         "prompt_version",
+        # Preenchidos só pela trava de processamento e pelo encaminhamento manual (etapa 4).
+        "processing_started_at",
+        "routed_at",
     )
     for optional in optional_columns:
         assert table.c[optional].nullable, optional
@@ -107,3 +112,20 @@ def test_enum_columns_are_stored_as_text_not_postgres_enum(
     assert column_type.length == length  # type: ignore[attr-defined]
     # O banco guarda o valor ("billing"), e não o nome do membro ("BILLING").
     assert column_type.enums == [member.value for member in enum_class]  # type: ignore[attr-defined]
+
+
+def test_reprocessing_lookup_has_composite_index_status_then_updated_at() -> None:
+    # O reprocessamento procura "status X com updated_at antigo". A ordem importa: com
+    # status primeiro, o mesmo índice também atende o filtro só por status.
+    composite = [
+        [column.name for column in index.columns]
+        for index in table.indexes
+        if index.name == "ix_messages_status_updated_at"
+    ]
+    assert composite == [["status", "updated_at"]]
+
+
+def test_status_has_processing_for_the_lock() -> None:
+    assert MessageStatus.PROCESSING.value == "processing"
+    # Cabe na coluna VARCHAR(20) que já existe: o status novo não exigiu migration.
+    assert all(len(member.value) <= 20 for member in MessageStatus)
