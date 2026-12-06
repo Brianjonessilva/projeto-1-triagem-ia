@@ -1,0 +1,115 @@
+"""Classificador real: pede a classificação ao Claude com saída estruturada.
+
+Usa `messages.parse(output_format=Classification)`: a API restringe a resposta ao schema e
+o SDK devolve `parsed_output` já validado. É o caminho atual para obter JSON confiável; o
+briefing falava em "tool use com schema JSON", que era a forma antiga de chegar nisso.
+"""
+
+from typing import Final
+
+from anthropic import (
+    Anthropic,
+    APIConnectionError,
+    APIStatusError,
+    APITimeoutError,
+    AuthenticationError,
+    RateLimitError,
+)
+from pydantic import ValidationError
+
+from app.classification import (
+    PROMPT_VERSION,
+    Classification,
+    ClassificationError,
+    build_user_message,
+    load_prompt,
+)
+from app.config import Settings
+
+# O SDK já repete sozinho até 2 vezes em timeout, 429 e erros 5xx (o padrão dele).
+# A etapa 4 (resiliência) NÃO deve criar outra camada de tentativas por cima desta, senão
+# cada falha vira até 9 chamadas. Pior caso de espera: timeout × 3.
+MAX_RETRIES = 2
+
+# Folga para o pensamento do modelo, que conta nos tokens de saída. A resposta em si é
+# pequena (assunto de 80 caracteres e resposta de até 1000).
+MAX_TOKENS = 2048
+
+# Classificação é tarefa simples: esforço baixo é mais rápido e mais barato. A etapa 5
+# compara low, medium e high no dataset (incluindo os casos de prompt injection).
+EFFORT: Final = "low"
+
+
+class ClaudeClassifier:
+    """Recebe o cliente pronto (injeção de dependência): nos testes entra um dublê, sem rede."""
+
+    prompt_version = PROMPT_VERSION
+
+    def __init__(self, client: Anthropic, model: str) -> None:
+        self._client = client
+        self.model = model
+        self._system = load_prompt()
+
+    def classify(self, content: str, first_name: str | None) -> Classification:
+        try:
+            response = self._client.messages.parse(
+                model=self.model,
+                max_tokens=MAX_TOKENS,
+                system=self._system,
+                messages=[{"role": "user", "content": build_user_message(content, first_name)}],
+                output_format=Classification,
+                output_config={"effort": EFFORT},
+            )
+        except ValidationError as exc:
+            # A resposta veio, mas fora dos limites (ex.: assunto com mais de 80 caracteres).
+            # `from None`: a exceção original carrega o texto recusado, que pode ter o nome
+            # do cliente. Assim ele não aparece no last_error nem no traceback dos logs.
+            raise ClassificationError(
+                f"resposta fora do formato: {describe_validation_error(exc)}"
+            ) from None
+        # Do mais específico para o mais geral: APITimeoutError é um tipo de
+        # APIConnectionError, e RateLimitError/AuthenticationError são APIStatusError.
+        except APITimeoutError as exc:
+            raise ClassificationError("tempo limite esgotado ao chamar a IA") from exc
+        except APIConnectionError as exc:
+            raise ClassificationError("falha de conexão com a IA") from exc
+        except RateLimitError as exc:
+            raise ClassificationError("limite de uso da IA atingido (429)") from exc
+        except AuthenticationError as exc:
+            raise ClassificationError("chave da API recusada (401)") from exc
+        except APIStatusError as exc:
+            raise ClassificationError(f"erro da API da IA ({exc.status_code})") from exc
+
+        # Confere por que a resposta terminou antes de ler o conteúdo.
+        if response.stop_reason == "refusal":
+            raise ClassificationError("a IA recusou classificar a mensagem")
+        if response.stop_reason == "max_tokens":
+            raise ClassificationError("resposta cortada pelo limite de tokens")
+        if response.parsed_output is None:
+            raise ClassificationError("resposta sem a classificação estruturada")
+        return response.parsed_output
+
+
+def describe_validation_error(exc: ValidationError) -> str:
+    """Campo e tipo de cada erro (ex.: "subject: string_too_long"), sem o valor recusado."""
+    parts = [
+        f"{'.'.join(str(loc) for loc in error['loc']) or 'resposta'}: {error['type']}"
+        for error in exc.errors(include_input=False, include_url=False)
+    ]
+    return "; ".join(parts)
+
+
+def build_claude_classifier(settings: Settings) -> ClaudeClassifier:
+    """Monta o classificador a partir do Settings. A credencial vem SÓ daqui.
+
+    Passar a chave explicitamente impede o SDK de procurar outra credencial na máquina
+    (como um login do `ant auth login`): a aplicação se comporta igual em qualquer lugar.
+    """
+    if settings.anthropic_api_key is None:
+        raise ClassificationError("chave da API não configurada")
+    client = Anthropic(
+        api_key=settings.anthropic_api_key.get_secret_value(),
+        timeout=settings.anthropic_timeout_seconds,
+        max_retries=MAX_RETRIES,
+    )
+    return ClaudeClassifier(client, model=settings.anthropic_model)
