@@ -11,16 +11,19 @@ tests/conftest.py.
 """
 
 import os
+import uuid
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import Engine, create_engine, make_url, text
 from sqlalchemy.exc import OperationalError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
+from app.models import Message
 from tests.conftest import TEST_DATABASE_URL
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -100,3 +103,30 @@ def db_session(db: Engine) -> Iterator[Session]:
     """Sessão para preparar dados que a API não deixa gravar (ex.: categoria da IA)."""
     with Session(db) as session:
         yield session
+
+
+@pytest.fixture
+def session_factory(db: Engine) -> sessionmaker[Session]:
+    """Fábrica de sessões do banco de teste, para chamar os serviços sem passar pela API."""
+    return sessionmaker(bind=db, expire_on_commit=False)
+
+
+def save_message(session_factory: sessionmaker[Session], **fields: Any) -> uuid.UUID:
+    """Grava uma mensagem direto no banco (status, datas...) e devolve o id."""
+    with session_factory() as session:
+        message = Message(
+            customer_name="Ana Souza",
+            customer_email="ana@example.com",
+            content="Fui cobrada duas vezes.",
+            **fields,
+        )
+        session.add(message)
+        session.commit()
+        return message.id
+
+
+def load_message(session_factory: sessionmaker[Session], message_id: uuid.UUID) -> Message:
+    with session_factory() as session:
+        message = session.get(Message, message_id)
+        assert message is not None
+        return message
