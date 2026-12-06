@@ -3,7 +3,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -23,9 +23,12 @@ class Settings(BaseSettings):
     )
 
     # SecretStr esconde o valor em logs e prints: aparece como '**********'.
-    # Opcional por enquanto; passa a ser usada na etapa 3.
+    # Opcional: sem ela a API funciona, mas a classificação falha (e registra o motivo).
     anthropic_api_key: SecretStr | None = None
     anthropic_model: str = "claude-haiku-5-5"
+    # Tempo máximo de cada tentativa de chamada à IA. O padrão do SDK é de 10 minutos,
+    # longo demais para uma classificação.
+    anthropic_timeout_seconds: float = Field(default=15.0, gt=0)
 
 
 @lru_cache
