@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from app import __version__
 from app.api.health import router as health_router
 from app.api.messages import router as messages_router
+from app.claude_classifier import build_classifier
 from app.config import Settings, get_settings
 from app.db import create_db_engine, create_session_factory
 
@@ -39,6 +40,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.settings = settings
+    # Montado uma vez e reaproveitado: o cliente da Anthropic guarda as conexões abertas.
+    # Montar não chama a IA nem falha sem chave (vira o classificador indisponível).
+    app.state.classifier = build_classifier(settings)
     app.include_router(health_router)
     app.include_router(messages_router)
     return app

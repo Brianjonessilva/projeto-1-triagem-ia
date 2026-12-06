@@ -9,10 +9,11 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from app.models import Category, Message, MessageStatus, Priority
+from app.classification import Classification
+from app.models import Category, Department, Message, MessageStatus, Priority
 from app.schemas import MessageCreate
 
 
@@ -63,3 +64,40 @@ def list_messages(
         .offset(offset)
     )
     return session.scalars(query).all(), total
+
+
+def save_classification(
+    session: Session,
+    message: Message,
+    result: Classification,
+    department: Department,
+    model: str,
+    prompt_version: str,
+) -> None:
+    """Grava o que a IA respondeu, o departamento da regra e quem classificou."""
+    message.category = result.category
+    message.priority = result.priority
+    message.subject = result.subject
+    message.suggested_reply = result.suggested_reply
+    message.department = department
+    message.model = model
+    message.prompt_version = prompt_version
+    message.status = MessageStatus.CLASSIFIED
+    # Uma falha anterior já não descreve o estado da mensagem.
+    message.last_error = None
+    session.commit()
+
+
+def record_classification_failure(session: Session, message: Message, error: str) -> None:
+    """Conta a tentativa que falhou e guarda a causa. O status não muda (etapa 4 decide).
+
+    A soma é feita pelo banco (`attempts = attempts + 1`), e não lida e somada no Python:
+    duas falhas ao mesmo tempo não perdem uma contagem.
+    """
+    session.execute(
+        update(Message)
+        .where(Message.id == message.id)
+        .values(attempts=Message.attempts + 1, last_error=error)
+    )
+    session.commit()
+    session.refresh(message)

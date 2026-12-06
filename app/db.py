@@ -52,3 +52,13 @@ def get_session(request: Request) -> Iterator[Session]:
     session_factory: sessionmaker[Session] = request.app.state.session_factory
     with session_factory() as session:
         yield session
+
+
+def get_session_factory(request: Request) -> sessionmaker[Session]:
+    """Dependência do FastAPI: a fábrica de sessões, para tarefas em segundo plano.
+
+    A tarefa roda depois que a resposta saiu, quando a sessão da requisição já fechou;
+    por isso ela recebe a fábrica e abre a própria sessão.
+    """
+    session_factory: sessionmaker[Session] = request.app.state.session_factory
+    return session_factory

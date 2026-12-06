@@ -53,6 +53,22 @@ class Classifier(Protocol):
     def classify(self, content: str, first_name: str | None) -> Classification: ...
 
 
+class UnavailableClassifier:
+    """Fica no lugar do classificador real quando ele não pode ser montado (ex.: sem chave).
+
+    Assim o POST nunca falha por causa da IA: a mensagem é salva, e o motivo aparece na
+    tentativa em segundo plano (`last_error`), em vez de derrubar a aplicação.
+    """
+
+    def __init__(self, reason: str, model: str) -> None:
+        self.reason = reason
+        self.model = model
+        self.prompt_version = PROMPT_VERSION
+
+    def classify(self, content: str, first_name: str | None) -> Classification:
+        raise ClassificationError(self.reason)
+
+
 def first_name_of(customer_name: str) -> str | None:
     """Primeiro nome, para a resposta sugerida cumprimentar o cliente. Vazio vira None."""
     parts = customer_name.split()

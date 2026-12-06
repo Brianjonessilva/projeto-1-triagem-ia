@@ -21,6 +21,8 @@ from app.classification import (
     PROMPT_VERSION,
     Classification,
     ClassificationError,
+    Classifier,
+    UnavailableClassifier,
     build_user_message,
     load_prompt,
 )
@@ -140,3 +142,11 @@ def build_claude_classifier(settings: Settings) -> ClaudeClassifier:
         max_retries=MAX_RETRIES,
     )
     return ClaudeClassifier(client, model=settings.anthropic_model)
+
+
+def build_classifier(settings: Settings) -> Classifier:
+    """Classificador da aplicação: o real ou, se não der para montá-lo, o indisponível."""
+    try:
+        return build_claude_classifier(settings)
+    except ClassificationError as exc:
+        return UnavailableClassifier(str(exc), model=settings.anthropic_model)

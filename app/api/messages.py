@@ -3,14 +3,16 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from fastapi import status as http_status
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from app import repository
-from app.db import get_session
+from app.classification import Classifier
+from app.db import get_session, get_session_factory
 from app.models import Category, MessageStatus, Priority
 from app.schemas import MessageCreate, MessageCreated, MessagePage, MessageRead
+from app.services.classification import classify_message
 
 router = APIRouter(prefix="/messages", tags=["messages"])
 
@@ -18,15 +20,29 @@ router = APIRouter(prefix="/messages", tags=["messages"])
 SessionDep = Annotated[Session, Depends(get_session)]
 
 
+def get_classifier(request: Request) -> Classifier:
+    """O classificador montado na criação da aplicação. Nos testes, entra o falso."""
+    classifier: Classifier = request.app.state.classifier
+    return classifier
+
+
 @router.post("", status_code=http_status.HTTP_201_CREATED)
 def create_message(
-    data: MessageCreate, session: SessionDep, request: Request, response: Response
+    data: MessageCreate,
+    session: SessionDep,
+    request: Request,
+    response: Response,
+    background_tasks: BackgroundTasks,
+    classifier: Annotated[Classifier, Depends(get_classifier)],
+    session_factory: Annotated[sessionmaker[Session], Depends(get_session_factory)],
 ) -> MessageCreated:
-    """Recebe a mensagem de um cliente e salva antes de qualquer outra coisa.
+    """Recebe a mensagem de um cliente, salva e agenda a classificação.
 
-    Salvar primeiro garante que nada se perde se a classificação (etapa 3) falhar.
+    Salvar primeiro garante que nada se perde se a classificação falhar. A IA roda depois
+    que a resposta sai, então o cliente recebe o 201 na hora, com `status: received`.
     """
     message = repository.create_message(session, data)
+    background_tasks.add_task(classify_message, session_factory, classifier, message.id)
     # Padrão REST: o 201 vem com o endereço do que foi criado no cabeçalho Location.
     # url_path_for monta o caminho a partir do nome da rota de detalhe, sem repetir
     # "/messages/" à mão: se o prefixo mudar um dia, o Location acompanha.
