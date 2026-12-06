@@ -1,5 +1,6 @@
 # Integração contínua: a cada push ou pull request, o GitHub roda
-# verificação de estilo, de tipos e os testes. Se algo quebrar, o commit fica marcado com ❌.
+# verificação de estilo, de tipos, das migrations e os testes.
+# Se algo quebrar, o commit fica marcado com ❌.
 name: CI
 
 on:
@@ -10,6 +11,31 @@ on:
 jobs:
   qualidade:
     runs-on: ubuntu-latest
+
+    # Service container: o GitHub sobe um PostgreSQL de verdade ao lado do job,
+    # igual ao do docker-compose.yml, e desliga ao final. Nada de banco falso.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: triagem
+          POSTGRES_PASSWORD: triagem
+          POSTGRES_DB: triagem_test
+        ports:
+          - 5432:5432
+        # Os passos só começam quando o banco já aceita conexões.
+        options: >-
+          --health-cmd "pg_isready -U triagem -d triagem_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    # Senha fraca de propósito: é um banco descartável que só existe durante o job.
+    # O Alembic lê DATABASE_URL; os testes leem TEST_DATABASE_URL.
+    env:
+      DATABASE_URL: postgresql+psycopg://triagem:triagem@127.0.0.1:5432/triagem_test
+      TEST_DATABASE_URL: postgresql+psycopg://triagem:triagem@127.0.0.1:5432/triagem_test
+
     steps:
       - uses: actions/checkout@v5
 
@@ -27,5 +53,18 @@ jobs:
       - name: Tipos (mypy)
         run: uv run mypy app tests migrations
 
-      - name: Testes (pytest)
+      - name: Migrations rodam do zero
+        run: uv run alembic upgrade head
+
+      # Falha se alguém mudou um modelo (app/models.py) e esqueceu de criar a migration.
+      - name: Modelos e migrations batem (alembic check)
+        run: uv run alembic check
+
+      # Prova que o downgrade funciona: desfaz tudo e aplica de novo.
+      - name: Migrations vão e voltam (downgrade e upgrade)
+        run: |
+          uv run alembic downgrade base
+          uv run alembic upgrade head
+
+      - name: Testes (pytest, incluindo integração com o Postgres)
         run: uv run pytest
