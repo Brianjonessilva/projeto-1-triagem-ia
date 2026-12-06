@@ -6,6 +6,9 @@ from typing import Literal, Self
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# Folga do prazo da trava para as esperas do SDK entre as tentativas (veja o validador).
+LEASE_MARGIN_SECONDS = 60
+
 
 class Settings(BaseSettings):
     """Cada campo vira uma variável de ambiente: `anthropic_model` lê `ANTHROPIC_MODEL`."""
@@ -42,15 +45,19 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def lease_outlasts_one_call(self) -> Self:
-        """O prazo da trava precisa passar das 3 tentativas do SDK (3 × timeout).
+        """O prazo da trava precisa passar de uma chamada completa: 3 × timeout + folga.
 
-        Senão, uma chamada normal perderia a trava no meio, e outro processo chamaria a IA
+        As 3 tentativas do SDK somam até 3 × timeout, mais as esperas entre elas (0,5 s,
+        1 s... com teto de 8 s cada). A folga de 60 s cobre essas esperas com sobra. Sem
+        isso, uma chamada normal perderia a trava no meio, e outro processo chamaria a IA
         de novo para a mesma mensagem. Esperas pedidas pela API (retry-after) podem passar
-        disso; aí a cerca descarta a gravação atrasada.
+        da folga; aí a cerca descarta a gravação atrasada.
         """
-        if self.processing_lease_minutes * 60 <= self.anthropic_timeout_seconds * 3:
+        needed = self.anthropic_timeout_seconds * 3 + LEASE_MARGIN_SECONDS
+        if self.processing_lease_minutes * 60 <= needed:
             raise ValueError(
-                "PROCESSING_LEASE_MINUTES precisa ser maior que 3 × ANTHROPIC_TIMEOUT_SECONDS"
+                "PROCESSING_LEASE_MINUTES precisa ser maior que "
+                "3 × ANTHROPIC_TIMEOUT_SECONDS + 60 s de folga"
             )
         return self
 

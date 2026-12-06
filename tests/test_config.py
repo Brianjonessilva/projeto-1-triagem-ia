@@ -81,18 +81,30 @@ def test_resilience_values_must_be_at_least_one(
         Settings(_env_file=None)
 
 
-def test_lease_must_outlast_the_three_sdk_attempts(monkeypatch: pytest.MonkeyPatch) -> None:
-    # 3 tentativas de 30 s = 90 s; uma trava de 1 minuto venceria no meio de uma chamada
-    # normal, e outro processo chamaria a IA de novo para a mesma mensagem.
-    monkeypatch.setenv("ANTHROPIC_TIMEOUT_SECONDS", "30")
-    monkeypatch.setenv("PROCESSING_LEASE_MINUTES", "1")
+@pytest.mark.parametrize(
+    ("timeout", "lease"),
+    [
+        # 3 × 30 s + 60 s = 150 s; uma trava de 1 minuto venceria no meio de uma chamada.
+        ("30", "1"),
+        # Limite exato: 3 × 40 s + 60 s = 180 s, igual à trava de 3 minutos. Recusado:
+        # sem as esperas entre as tentativas, a trava vence junto com a chamada.
+        ("40", "3"),
+        # Sem a folga, 3 × 19,9 s = 59,7 s passaria numa trava de 1 minuto.
+        ("19.9", "1"),
+    ],
+)
+def test_lease_must_outlast_one_full_call(
+    monkeypatch: pytest.MonkeyPatch, timeout: str, lease: str
+) -> None:
+    monkeypatch.setenv("ANTHROPIC_TIMEOUT_SECONDS", timeout)
+    monkeypatch.setenv("PROCESSING_LEASE_MINUTES", lease)
 
     with pytest.raises(ValidationError, match="PROCESSING_LEASE_MINUTES precisa ser maior"):
         Settings(_env_file=None)
 
 
-def test_lease_just_above_three_attempts_is_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("ANTHROPIC_TIMEOUT_SECONDS", "19.9")  # 3 × 19,9 = 59,7 s < 60 s
-    monkeypatch.setenv("PROCESSING_LEASE_MINUTES", "1")
+def test_lease_just_above_one_full_call_is_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ANTHROPIC_TIMEOUT_SECONDS", "39.9")  # 3 × 39,9 + 60 = 179,7 s < 180 s
+    monkeypatch.setenv("PROCESSING_LEASE_MINUTES", "3")
 
-    assert Settings(_env_file=None).processing_lease_minutes == 1
+    assert Settings(_env_file=None).processing_lease_minutes == 3
