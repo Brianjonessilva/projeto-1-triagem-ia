@@ -1,0 +1,190 @@
+"""Testes do classificador real SEM rede: um cliente dublê registra o pedido e responde."""
+
+from types import SimpleNamespace
+from typing import Any, cast
+
+import httpx2
+import pytest
+from anthropic import (
+    Anthropic,
+    APIConnectionError,
+    APIStatusError,
+    APITimeoutError,
+    AuthenticationError,
+    RateLimitError,
+)
+from pydantic import SecretStr, ValidationError
+
+from app.classification import (
+    CLOSE_TAG,
+    OPEN_TAG,
+    PROMPT_VERSION,
+    Classification,
+    ClassificationError,
+    load_prompt,
+)
+from app.claude_classifier import (
+    EFFORT,
+    MAX_RETRIES,
+    MAX_TOKENS,
+    ClaudeClassifier,
+    build_claude_classifier,
+)
+from app.config import Settings
+from tests.fakes import default_classification
+
+REQUEST = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+
+
+class FakeMessages:
+    """Faz o papel de `client.messages`: guarda os argumentos e devolve ou lança o combinado."""
+
+    def __init__(self, response: object = None, error: Exception | None = None) -> None:
+        self.response = response
+        self.error = error
+        self.calls: list[dict[str, Any]] = []
+
+    def parse(self, **kwargs: Any) -> object:
+        self.calls.append(kwargs)
+        if self.error is not None:
+            raise self.error
+        return self.response
+
+
+def ok_response(**overrides: object) -> SimpleNamespace:
+    data: dict[str, object] = {"stop_reason": "end_turn", "parsed_output": default_classification()}
+    data.update(overrides)
+    return SimpleNamespace(**data)
+
+
+def make_classifier(messages: FakeMessages) -> ClaudeClassifier:
+    client = cast(Anthropic, SimpleNamespace(messages=messages))
+    return ClaudeClassifier(client, model="claude-haiku-5-5")
+
+
+# --- Pedido enviado -------------------------------------------------------------------
+
+
+def test_request_uses_model_prompt_schema_and_low_effort() -> None:
+    messages = FakeMessages(response=ok_response())
+    classifier = make_classifier(messages)
+
+    result = classifier.classify("Fui cobrado duas vezes.", "Ana")
+
+    assert result == default_classification()
+    (call,) = messages.calls
+    assert call["model"] == "claude-haiku-5-5"
+    assert call["max_tokens"] == MAX_TOKENS
+    assert call["system"] == load_prompt()
+    assert call["output_format"] is Classification
+    assert call["output_config"] == {"effort": EFFORT} == {"effort": "low"}
+
+
+def test_request_sends_the_customer_text_delimited() -> None:
+    messages = FakeMessages(response=ok_response())
+    make_classifier(messages).classify("Fui cobrado duas vezes.", "Ana")
+
+    (message,) = messages.calls[0]["messages"]
+    assert message["role"] == "user"
+    assert message["content"].startswith(OPEN_TAG)
+    assert message["content"].endswith(CLOSE_TAG)
+    assert "Primeiro nome: Ana" in message["content"]
+
+
+def test_classifier_records_who_classified() -> None:
+    classifier = make_classifier(FakeMessages(response=ok_response()))
+    assert classifier.model == "claude-haiku-5-5"
+    assert classifier.prompt_version == PROMPT_VERSION
+
+
+# --- Respostas que não servem ---------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("response", "expected"),
+    [
+        (ok_response(stop_reason="refusal"), "a IA recusou classificar a mensagem"),
+        (ok_response(stop_reason="max_tokens"), "resposta cortada pelo limite de tokens"),
+        (ok_response(parsed_output=None), "resposta sem a classificação estruturada"),
+    ],
+)
+def test_unusable_responses_become_classification_error(
+    response: SimpleNamespace, expected: str
+) -> None:
+    with pytest.raises(ClassificationError) as info:
+        make_classifier(FakeMessages(response=response)).classify("texto", None)
+    assert str(info.value) == expected
+
+
+def test_validation_error_keeps_field_and_type_but_not_the_rejected_text() -> None:
+    # Texto recusado com o nome do cliente: não pode vazar para o last_error nem para os logs.
+    secret = "Ana Souza " * 20  # 200 caracteres: passa do limite de 80 do assunto
+    with pytest.raises(ValidationError) as original:
+        Classification.model_validate(
+            {"category": "billing", "priority": "high", "subject": secret, "suggested_reply": "ok"}
+        )
+    assert "Ana Souza" in str(original.value)  # prova que o erro do Pydantic traz o valor
+
+    classifier = make_classifier(FakeMessages(error=original.value))
+    with pytest.raises(ClassificationError) as info:
+        classifier.classify("texto", "Ana")
+
+    assert str(info.value) == "resposta fora do formato: subject: string_too_long"
+    assert "Ana Souza" not in str(info.value)
+    # `from None`: o erro original (com o texto) não fica encadeado no traceback.
+    assert info.value.__cause__ is None
+    assert info.value.__suppress_context__
+
+
+# --- Erros do SDK ---------------------------------------------------------------------
+
+
+def status_error(cls: type[APIStatusError], status: int) -> APIStatusError:
+    return cls("erro", response=httpx2.Response(status, request=REQUEST), body=None)
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (APITimeoutError(request=REQUEST), "tempo limite esgotado ao chamar a IA"),
+        (APIConnectionError(request=REQUEST), "falha de conexão com a IA"),
+        (status_error(RateLimitError, 429), "limite de uso da IA atingido (429)"),
+        (status_error(AuthenticationError, 401), "chave da API recusada (401)"),
+        (status_error(APIStatusError, 500), "erro da API da IA (500)"),
+    ],
+)
+def test_sdk_errors_become_classification_error(error: Exception, expected: str) -> None:
+    with pytest.raises(ClassificationError) as info:
+        make_classifier(FakeMessages(error=error)).classify("texto", None)
+    assert str(info.value) == expected
+    assert info.value.__cause__ is error  # a causa fica guardada para o log
+
+
+# --- Montagem a partir do Settings ----------------------------------------------------
+
+
+def test_build_without_api_key_fails_with_clear_message() -> None:
+    settings = Settings(anthropic_api_key=None, _env_file=None)
+    with pytest.raises(ClassificationError, match="chave da API não configurada"):
+        build_claude_classifier(settings)
+
+
+def test_build_uses_key_timeout_and_retries_from_settings() -> None:
+    settings = Settings(
+        anthropic_api_key=SecretStr("chave-de-teste"),
+        anthropic_model="claude-haiku-5-5",
+        anthropic_timeout_seconds=7.5,
+        _env_file=None,
+    )
+    classifier = build_claude_classifier(settings)
+
+    client = classifier._client
+    assert client.api_key == "chave-de-teste"
+    assert client.timeout == 7.5
+    assert client.max_retries == MAX_RETRIES == 2
+    assert classifier.model == "claude-haiku-5-5"
+
+
+def test_timeout_must_be_positive() -> None:
+    with pytest.raises(ValidationError):
+        Settings(anthropic_timeout_seconds=0, _env_file=None)
