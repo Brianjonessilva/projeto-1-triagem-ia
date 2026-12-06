@@ -101,6 +101,11 @@ class Message(Base):
     suggested_reply: Mapped[str | None] = mapped_column(Text)
     department: Mapped[Department | None] = mapped_column(text_enum(Department, 40))
 
+    # Quem classificou: o modelo de IA e a versão do prompt usados. Servem de auditoria
+    # e para comparar prompts na etapa 5. Nulos até a mensagem ser classificada.
+    model: Mapped[str | None] = mapped_column(String(80))
+    prompt_version: Mapped[str | None] = mapped_column(String(20))
+
     # Controle de falhas.
     attempts: Mapped[int] = mapped_column(default=0, server_default="0")
     last_error: Mapped[str | None] = mapped_column(Text)
