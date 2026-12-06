@@ -3,8 +3,17 @@
 Os testes que gravam e leem do Postgres de verdade chegam junto com as rotas.
 """
 
+from enum import StrEnum
+
+import pytest
+
 from app.db import Base
-from app.models import MessageStatus  # importar app.models registra a tabela no Base.metadata
+from app.models import (  # importar app.models registra a tabela no Base.metadata
+    Category,
+    Department,
+    MessageStatus,
+    Priority,
+)
 
 # A tabela vista pelo SQLAlchemy, com colunas, índices e valores padrão.
 table = Base.metadata.tables["messages"]
@@ -58,11 +67,23 @@ def test_filter_columns_are_indexed() -> None:
     assert {"status", "category", "priority", "created_at"} <= indexed
 
 
-def test_status_is_stored_as_text_not_postgres_enum() -> None:
-    status_type = table.c.status.type
+@pytest.mark.parametrize(
+    ("column", "enum_class", "length"),
+    [
+        ("status", MessageStatus, 20),
+        ("category", Category, 40),
+        ("priority", Priority, 20),
+        ("department", Department, 40),
+    ],
+)
+def test_enum_columns_are_stored_as_text_not_postgres_enum(
+    column: str, enum_class: type[StrEnum], length: int
+) -> None:
+    column_type = table.c[column].type
 
-    # VARCHAR(20) no banco: um status novo não exige migration para alterar o tipo.
-    assert status_type.native_enum is False  # type: ignore[attr-defined]
-    assert status_type.length == 20  # type: ignore[attr-defined]
-    # O banco guarda o valor ("received"), e não o nome do membro ("RECEIVED").
-    assert status_type.enums == [s.value for s in MessageStatus]  # type: ignore[attr-defined]
+    # VARCHAR no banco: um valor novo no enum não exige migration para alterar o tipo.
+    assert column_type.native_enum is False  # type: ignore[attr-defined]
+    # Mesmo tamanho da primeira migration: tipar com enum não mudou nada no banco.
+    assert column_type.length == length  # type: ignore[attr-defined]
+    # O banco guarda o valor ("billing"), e não o nome do membro ("BILLING").
+    assert column_type.enums == [member.value for member in enum_class]  # type: ignore[attr-defined]

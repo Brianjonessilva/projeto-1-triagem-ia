@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from app.models import Message, MessageStatus
+from app.models import Category, Message, MessageStatus, Priority
 
 # Todo teste deste arquivo usa o banco de teste limpo.
 pytestmark = pytest.mark.usefixtures("db")
@@ -118,13 +118,22 @@ def add_classified(session: Session, **fields: Any) -> None:
 def mixed_messages(db_session: Session) -> None:
     add_classified(db_session)  # received, sem classificação
     add_classified(
-        db_session, status=MessageStatus.CLASSIFIED, category="financeiro", priority="alta"
+        db_session,
+        status=MessageStatus.CLASSIFIED,
+        category=Category.BILLING,
+        priority=Priority.HIGH,
     )
     add_classified(
-        db_session, status=MessageStatus.CLASSIFIED, category="financeiro", priority="baixa"
+        db_session,
+        status=MessageStatus.CLASSIFIED,
+        category=Category.BILLING,
+        priority=Priority.LOW,
     )
     add_classified(
-        db_session, status=MessageStatus.NEEDS_REVIEW, category="suporte", priority="alta"
+        db_session,
+        status=MessageStatus.NEEDS_REVIEW,
+        category=Category.TECHNICAL_SUPPORT,
+        priority=Priority.HIGH,
     )
 
 
@@ -135,10 +144,10 @@ def mixed_messages(db_session: Session) -> None:
         ("", 4),
         ("status=received", 1),
         ("status=classified", 2),
-        ("category=financeiro", 2),
-        ("priority=alta", 2),
-        ("category=financeiro&priority=alta", 1),  # filtros se somam (E, não OU)
-        ("category=inexistente", 0),
+        ("category=billing", 2),
+        ("priority=high", 2),
+        ("category=billing&priority=high", 1),  # filtros se somam (E, não OU)
+        ("category=sales", 0),  # valor válido, mas sem nenhuma mensagem,
     ],
 )
 def test_filters(client: TestClient, query: str, expected_total: int) -> None:

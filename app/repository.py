@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.models import Message, MessageStatus
+from app.models import Category, Message, MessageStatus, Priority
 from app.schemas import MessageCreate
 
 
@@ -21,8 +21,8 @@ class MessageFilters:
     """Filtros opcionais da listagem. None significa "não filtrar por este campo"."""
 
     status: MessageStatus | None = None
-    category: str | None = None
-    priority: str | None = None
+    category: Category | None = None
+    priority: Priority | None = None
 
 
 def create_message(session: Session, data: MessageCreate) -> Message:

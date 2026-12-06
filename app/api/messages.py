@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app import repository
 from app.db import get_session
-from app.models import MessageStatus
+from app.models import Category, MessageStatus, Priority
 from app.schemas import MessageCreate, MessageCreated, MessagePage, MessageRead
 
 router = APIRouter(prefix="/messages", tags=["messages"])
@@ -40,8 +40,8 @@ def create_message(
 def list_messages(
     session: SessionDep,
     status: MessageStatus | None = None,
-    category: str | None = None,
-    priority: str | None = None,
+    category: Category | None = None,
+    priority: Priority | None = None,
     # Limite máximo por página: sem ele, alguém pede limit=1000000 e derruba o banco.
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,

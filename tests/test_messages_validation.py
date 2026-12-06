@@ -84,7 +84,16 @@ def test_422_says_which_field_is_wrong(client: TestClient) -> None:
 
 @pytest.mark.parametrize(
     "query",
-    ["limit=0", "limit=101", "offset=-1", "status=inexistente"],
+    [
+        "limit=0",
+        "limit=101",
+        "offset=-1",
+        "status=inexistente",
+        # Só valores conhecidos: um filtro digitado errado ("financeiro") avisa com 422,
+        # em vez de devolver uma lista vazia que parece "não tem nenhuma".
+        "category=financeiro",
+        "priority=alta",
+    ],
 )
 def test_list_with_invalid_query_returns_422(client: TestClient, query: str) -> None:
     assert client.get(f"/messages?{query}").status_code == 422

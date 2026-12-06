@@ -11,7 +11,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints
 
-from app.models import MessageStatus
+from app.models import Category, Department, MessageStatus, Priority
 
 # strip_whitespace: tira espaços do começo e do fim antes de medir o tamanho.
 # Assim, um texto só com espaços ("   ") fica vazio e é recusado pelo min_length=1.
@@ -52,11 +52,11 @@ class MessageRead(BaseModel):
     customer_email: str
     content: str
     status: MessageStatus
-    category: str | None
-    priority: str | None
+    category: Category | None
+    priority: Priority | None
     subject: str | None
     suggested_reply: str | None
-    department: str | None
+    department: Department | None
     attempts: int
     last_error: str | None
     created_at: datetime
