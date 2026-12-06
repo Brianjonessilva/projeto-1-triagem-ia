@@ -58,7 +58,24 @@ Depois abra:
 | `GET /messages/{id}` | Detalhe de uma mensagem | 200; 404 se não existir; 422 se o id não for UUID |
 | `GET /health` | Diz se a aplicação está no ar | 200 |
 
-Filtros da listagem (todos opcionais): `status`, `category`, `priority`.
+Filtros da listagem (todos opcionais, só aceitam os valores abaixo; outro valor → 422):
+
+| Filtro | Valores |
+|---|---|
+| `status` | `received`, `classified`, `retry_pending`, `needs_review`, `routed` |
+| `category` | `billing`, `account_access`, `cancellation`, `technical_support`, `sales`, `other` |
+| `priority` | `low`, `medium`, `high`, `urgent` |
+
+O departamento sai da categoria por uma regra no código (`app/routing.py`):
+
+| Categoria | Departamento |
+|---|---|
+| `billing` | `finance` (Financeiro) |
+| `account_access` | `support` (Suporte) |
+| `cancellation` | `retention` (Retenção) |
+| `technical_support` | `technical_support` (Suporte Técnico) |
+| `sales` | `sales` (Comercial) |
+| `other` | `manual_triage` (Triagem manual) |
 Paginação: `limit` (1 a 100, padrão 20) e `offset` (padrão 0).
 
 Exemplo (terminal Linux, macOS ou Git Bash):
@@ -113,6 +130,7 @@ projeto-1-triagem-ia/
 │   ├── models.py        # tabelas do banco (modelo Message)
 │   ├── schemas.py       # formatos de entrada e saída da API (validação)
 │   ├── repository.py    # consultas ao banco (criar, buscar, listar mensagens)
+│   ├── routing.py       # regra de negócio: categoria → departamento
 │   └── api/
 │       ├── health.py    # rota /health
 │       └── messages.py  # rotas /messages

@@ -128,3 +128,11 @@ entrada por WhatsApp/e-mail/Instagram, várias empresas no mesmo sistema
 - **Testes de integração num banco separado (etapa 2):** `triagem_test`, criado pelas
   migrations e esvaziado a cada teste. No computador, sem Postgres, esses testes são pulados;
   no CI, viram falha, para o CI nunca ficar verde sem ter testado o banco.
+- **Categoria, prioridade e departamento com valores fixos (etapa 3):** enums no Python e
+  VARCHAR no banco, com os mesmos tamanhos de antes (sem migration). Filtro com valor
+  desconhecido responde 422, em vez de uma lista vazia que parece "não tem nenhuma".
+- **Departamento gravado como código em inglês (etapa 3):** `finance`, `support`... O nome em
+  português é de exibição e pode mudar; o código no banco, não. A tela (etapa 6) traduz.
+- **Regra categoria → departamento no código, não no prompt (etapa 3):** `app/routing.py`.
+  Um teste quebra se uma categoria nova for criada sem departamento.
+
