@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app import repository
 from app.api.messages import get_classifier
-from app.classification import Classification, ClassificationError
+from app.classification import Classification, ClassificationError, FailureKind
 from app.models import Category, Message, MessageStatus, Priority
 from app.services.classification import classify_message
 from tests.fakes import FakeClassifier
@@ -58,6 +58,8 @@ def test_post_then_get_shows_classified_with_department(client: TestClient) -> N
     assert detail["category"] == "billing"
     assert detail["priority"] == "high"
     assert detail["department"] == "finance"  # regra do código, não da IA
+    assert detail["model"] == "fake-model"  # quem classificou, visível no GET
+    assert detail["prompt_version"] == "v-test"
     assert detail["subject"] == "Cobrança em duplicidade"
     assert detail["suggested_reply"] == "Olá! Vamos verificar a sua fatura."
     assert detail["attempts"] == 0
@@ -99,7 +101,9 @@ def test_only_content_and_first_name_reach_the_classifier(
 def test_classifier_error_keeps_received_with_attempt_and_cause(
     client: TestClient, fake_classifier: FakeClassifier
 ) -> None:
-    fake_classifier.error = ClassificationError("tempo limite esgotado ao chamar a IA")
+    fake_classifier.error = ClassificationError(
+        "tempo limite esgotado ao chamar a IA", kind=FailureKind.TRANSIENT
+    )
     message_id = post_message(client)
 
     detail = client.get(f"/messages/{message_id}").json()
@@ -204,7 +208,9 @@ def test_failures_accumulate_and_success_clears_last_error(
     session_factory: sessionmaker[Session],
 ) -> None:
     message_id = saved_message(session_factory)
-    failing = FakeClassifier(error=ClassificationError("falha de conexão com a IA"))
+    failing = FakeClassifier(
+        error=ClassificationError("falha de conexão com a IA", kind=FailureKind.TRANSIENT)
+    )
 
     classify_message(session_factory, failing, message_id)
     classify_message(session_factory, failing, message_id)

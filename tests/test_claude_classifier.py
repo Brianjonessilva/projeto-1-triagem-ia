@@ -11,6 +11,13 @@ from anthropic import (
     APIStatusError,
     APITimeoutError,
     AuthenticationError,
+    BadRequestError,
+    ContentTooLargeError,
+    InternalServerError,
+    NotFoundError,
+    OverloadedError,
+    PaymentRequiredError,
+    PermissionDeniedError,
     RateLimitError,
 )
 from pydantic import SecretStr, ValidationError
@@ -21,6 +28,7 @@ from app.classification import (
     PROMPT_VERSION,
     Classification,
     ClassificationError,
+    FailureKind,
     UnavailableClassifier,
     load_prompt,
 )
@@ -33,6 +41,7 @@ from app.claude_classifier import (
     build_classifier,
     build_claude_classifier,
     describe_api_status_error,
+    failure_kind_for_status,
 )
 from app.config import Settings
 from tests.fakes import default_classification
@@ -118,6 +127,8 @@ def test_unusable_responses_become_classification_error(
     with pytest.raises(ClassificationError) as info:
         make_classifier(FakeMessages(response=response)).classify("texto", None)
     assert str(info.value) == expected
+    # Problema desta mensagem: repetir não muda a resposta.
+    assert info.value.kind is FailureKind.INVALID
 
 
 def test_validation_error_keeps_field_and_type_but_not_the_rejected_text() -> None:
@@ -134,6 +145,7 @@ def test_validation_error_keeps_field_and_type_but_not_the_rejected_text() -> No
         classifier.classify("texto", "Ana")
 
     assert str(info.value) == "resposta fora do formato: subject: string_too_long"
+    assert info.value.kind is FailureKind.INVALID
     assert "Ana Souza" not in str(info.value)
     # `from None`: o erro original (com o texto) não fica encadeado no traceback.
     assert info.value.__cause__ is None
@@ -147,21 +159,73 @@ def status_error(cls: type[APIStatusError], status: int) -> APIStatusError:
     return cls("erro", response=httpx2.Response(status, request=REQUEST), body=None)
 
 
+TRANSIENT, INVALID, CONFIG = FailureKind.TRANSIENT, FailureKind.INVALID, FailureKind.CONFIG
+
+
 @pytest.mark.parametrize(
-    ("error", "expected"),
+    ("error", "expected", "kind"),
     [
-        (APITimeoutError(request=REQUEST), "tempo limite esgotado ao chamar a IA"),
-        (APIConnectionError(request=REQUEST), "falha de conexão com a IA"),
-        (status_error(RateLimitError, 429), "limite de uso da IA atingido (429)"),
-        (status_error(AuthenticationError, 401), "chave da API recusada (401)"),
-        (status_error(APIStatusError, 500), "erro da API da IA (500)"),
+        (APITimeoutError(request=REQUEST), "tempo limite esgotado ao chamar a IA", TRANSIENT),
+        (APIConnectionError(request=REQUEST), "falha de conexão com a IA", TRANSIENT),
+        (status_error(RateLimitError, 429), "limite de uso da IA atingido (429)", TRANSIENT),
+        (status_error(InternalServerError, 500), "erro da API da IA (500)", TRANSIENT),
+        (status_error(OverloadedError, 529), "erro da API da IA (529)", TRANSIENT),
+        (status_error(ContentTooLargeError, 413), "erro da API da IA (413)", INVALID),
+        (status_error(AuthenticationError, 401), "chave da API recusada (401)", CONFIG),
+        (status_error(BadRequestError, 400), "erro da API da IA (400)", CONFIG),
+        (status_error(PaymentRequiredError, 402), "erro da API da IA (402)", CONFIG),
+        (status_error(PermissionDeniedError, 403), "erro da API da IA (403)", CONFIG),
+        (status_error(NotFoundError, 404), "erro da API da IA (404)", CONFIG),
     ],
 )
-def test_sdk_errors_become_classification_error(error: Exception, expected: str) -> None:
+def test_sdk_errors_become_classification_error(
+    error: Exception, expected: str, kind: FailureKind
+) -> None:
     with pytest.raises(ClassificationError) as info:
         make_classifier(FakeMessages(error=error)).classify("texto", None)
     assert str(info.value) == expected
+    assert info.value.kind is kind
     assert info.value.__cause__ is error  # a causa fica guardada para o log
+
+
+def test_credit_balance_400_is_config() -> None:
+    # O caso real do teste manual da T4: sem créditos veio como 400, não 402. É problema da
+    # conta (vale para todas as mensagens), não desta mensagem.
+    error = BadRequestError(
+        "erro",
+        response=httpx2.Response(400, request=REQUEST),
+        body=api_error_body("invalid_request_error", "Your credit balance is too low"),
+    )
+    with pytest.raises(ClassificationError) as info:
+        make_classifier(FakeMessages(error=error)).classify("texto", None)
+    assert info.value.kind is FailureKind.CONFIG
+
+
+@pytest.mark.parametrize(
+    ("status", "kind"),
+    [
+        # Os mesmos que o SDK repete sozinho: se ainda falharam, a IA está fora agora.
+        (408, TRANSIENT),
+        (409, TRANSIENT),
+        (429, TRANSIENT),
+        (500, TRANSIENT),
+        (502, TRANSIENT),
+        (503, TRANSIENT),
+        (504, TRANSIENT),
+        (529, TRANSIENT),
+        # Desta mensagem.
+        (413, INVALID),
+        # Do sistema: chave, créditos, permissão, modelo, pedido mal montado.
+        (400, CONFIG),
+        (401, CONFIG),
+        (402, CONFIG),
+        (403, CONFIG),
+        (404, CONFIG),
+        (422, CONFIG),
+    ],
+)
+def test_failure_kind_for_status(status: int, kind: FailureKind) -> None:
+    assert failure_kind_for_status(status) is kind
 
 
 def api_error_body(error_type: str, message: str) -> dict[str, object]:
@@ -219,8 +283,9 @@ def test_long_api_message_is_truncated() -> None:
 
 def test_build_without_api_key_fails_with_clear_message() -> None:
     settings = Settings(anthropic_api_key=None, _env_file=None)
-    with pytest.raises(ClassificationError, match="chave da API não configurada"):
+    with pytest.raises(ClassificationError, match="chave da API não configurada") as info:
         build_claude_classifier(settings)
+    assert info.value.kind is FailureKind.CONFIG
 
 
 def test_build_uses_key_timeout_and_retries_from_settings() -> None:

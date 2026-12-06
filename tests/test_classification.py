@@ -15,6 +15,7 @@ from app.classification import (
     Classification,
     ClassificationError,
     Classifier,
+    FailureKind,
     UnavailableClassifier,
     build_user_message,
     first_name_of,
@@ -165,9 +166,10 @@ def test_fake_classifier_returns_result_and_records_calls() -> None:
 
 
 def test_fake_classifier_can_fail() -> None:
-    fake = FakeClassifier(error=ClassificationError("IA indisponível"))
-    with pytest.raises(ClassificationError, match="IA indisponível"):
+    fake = FakeClassifier(error=ClassificationError("IA indisponível", kind=FailureKind.TRANSIENT))
+    with pytest.raises(ClassificationError, match="IA indisponível") as info:
         fake.classify("texto", None)
+    assert info.value.kind is FailureKind.TRANSIENT
     assert fake.calls == [("texto", None)]
 
 
@@ -179,5 +181,12 @@ def test_unavailable_classifier_raises_the_reason() -> None:
 
     assert classifier.model == "claude-haiku-5-5"
     assert classifier.prompt_version == PROMPT_VERSION
-    with pytest.raises(ClassificationError, match="chave da API não configurada"):
+    with pytest.raises(ClassificationError, match="chave da API não configurada") as info:
         classifier.classify("texto", "Ana")
+    assert info.value.kind is FailureKind.CONFIG
+
+
+def test_classification_error_requires_kind() -> None:
+    error = ClassificationError("falha de conexão com a IA", kind=FailureKind.TRANSIENT)
+    assert str(error) == "falha de conexão com a IA"
+    assert error.kind is FailureKind.TRANSIENT
