@@ -1,0 +1,3 @@
+# Fim de linha LF (padrão Linux/macOS) no repositório e na pasta de trabalho,
+# em qualquer máquina, independente do core.autocrlf de cada pessoa.
+* text=auto eol=lf
