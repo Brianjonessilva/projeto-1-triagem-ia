@@ -114,12 +114,12 @@ def session_factory(db: Engine) -> sessionmaker[Session]:
 def save_message(session_factory: sessionmaker[Session], **fields: Any) -> uuid.UUID:
     """Grava uma mensagem direto no banco (status, datas...) e devolve o id."""
     with session_factory() as session:
-        message = Message(
-            customer_name="Ana Souza",
-            customer_email="ana@example.com",
-            content="Fui cobrada duas vezes.",
-            **fields,
-        )
+        defaults: dict[str, Any] = {
+            "customer_name": "Ana Souza",
+            "customer_email": "ana@example.com",
+            "content": "Fui cobrada duas vezes.",
+        }
+        message = Message(**{**defaults, **fields})
         session.add(message)
         session.commit()
         return message.id
