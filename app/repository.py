@@ -102,6 +102,22 @@ class SentToReview:
 INTERRUPTED_ERROR = "processamento interrompido (prazo da reserva vencido)"
 
 
+def _stale_lock(lease: timedelta) -> ColumnElement[bool]:
+    """Reserva vencida: `processing` há mais que o prazo (ou sem horário).
+
+    Um só critério para o `claim_message` (retomar) e para a escolha dos candidatos do
+    reprocessamento: se os dois discordassem, uma mensagem seria escolhida e depois recusada.
+    """
+    return and_(
+        Message.status == MessageStatus.PROCESSING,
+        # Sem horário (só por UPDATE manual) também conta como vencida: senão ficaria presa.
+        or_(
+            Message.processing_started_at.is_(None),
+            Message.processing_started_at < func.now() - lease,
+        ),
+    )
+
+
 def claim_message(
     session: Session, message_id: uuid.UUID, lease: timedelta, max_failures: int
 ) -> Claim | SentToReview | None:
@@ -114,14 +130,7 @@ def claim_message(
     sempre. Se essa falha chegar ao limite, a mensagem vai para `needs_review` em vez de
     ser reservada de novo, e o retorno é `SentToReview`.
     """
-    stale = and_(
-        Message.status == MessageStatus.PROCESSING,
-        # Sem horário (só por UPDATE manual) também conta como vencida: senão ficaria presa.
-        or_(
-            Message.processing_started_at.is_(None),
-            Message.processing_started_at < func.now() - lease,
-        ),
-    )
+    stale = _stale_lock(lease)
 
     # 1) Vencida e já no limite: revisão humana, sem chamar a IA de novo.
     gave_up = session.execute(
@@ -246,3 +255,51 @@ def record_classification_failure(
     ).one_or_none()
     session.commit()
     return None if row is None else MessageStatus(row[0])
+
+
+def select_reprocess_candidates(
+    session: Session, orphan_after: timedelta, lease: timedelta, limit: int
+) -> list[uuid.UUID]:
+    """Ids das mensagens que o reprocessamento deve tentar, da mais antiga para a mais nova.
+
+    Candidatas: `retry_pending`; `received` parada há mais que `orphan_after` (órfã: a
+    aplicação reiniciou antes de classificar); `processing` com a reserva vencida.
+
+    Só LÊ ids, sem `FOR UPDATE` nem `SKIP LOCKED`: a trava de uma seleção acabaria quando a
+    transação termina, antes do processamento, então não protegeria nada. Dois comandos
+    podem escolher a mesma mensagem; quem decide é o UPDATE condicional do `claim_message`,
+    e só um deles consegue reservar (o outro recebe SKIPPED, sem chamar a IA).
+    """
+    query = (
+        select(Message.id)
+        .where(
+            or_(
+                Message.status == MessageStatus.RETRY_PENDING,
+                and_(
+                    Message.status == MessageStatus.RECEIVED,
+                    Message.updated_at < func.now() - orphan_after,
+                ),
+                _stale_lock(lease),
+            )
+        )
+        # O id desempata mensagens criadas no mesmo instante: a ordem fica estável.
+        .order_by(Message.created_at, Message.id)
+        .limit(limit)
+    )
+    return list(session.scalars(query).all())
+
+
+def send_to_review_if_retry_pending(session: Session, message_id: uuid.UUID, error: str) -> bool:
+    """Move uma mensagem de `retry_pending` para `needs_review`, sem somar `attempts`.
+
+    Condicional (`WHERE status = 'retry_pending'`): se alguém mexeu nela nesse meio-tempo
+    (outro processo reservou, uma pessoa encaminhou), não atropela. False: nada mudou.
+    """
+    row = session.execute(
+        update(Message)
+        .where(Message.id == message_id, Message.status == MessageStatus.RETRY_PENDING)
+        .values(status=MessageStatus.NEEDS_REVIEW, last_error=error, processing_started_at=None)
+        .returning(Message.id)
+    ).one_or_none()
+    session.commit()
+    return row is not None
