@@ -12,7 +12,7 @@ from app.classification import Classifier
 from app.config import Settings, get_settings
 from app.db import get_session, get_session_factory
 from app.models import Category, MessageStatus, Priority
-from app.schemas import MessageCreate, MessageCreated, MessagePage, MessageRead
+from app.schemas import MessageCreate, MessageCreated, MessagePage, MessageRead, RouteRequest
 from app.services.classification import ClassificationPolicy, classify_message
 
 router = APIRouter(prefix="/messages", tags=["messages"])
@@ -85,3 +85,49 @@ def get_message(message_id: uuid.UUID, session: SessionDep) -> MessageRead:
             status_code=http_status.HTTP_404_NOT_FOUND, detail="Mensagem não encontrada"
         )
     return MessageRead.model_validate(message)
+
+
+@router.patch(
+    "/{message_id}/route",
+    responses={
+        404: {"description": "Mensagem não encontrada"},
+        409: {"description": "Mensagem em processamento pela IA ou já encaminhada"},
+        422: {"description": "Faltou informar a categoria ou a prioridade"},
+    },
+)
+def route_message(
+    message_id: uuid.UUID, session: SessionDep, data: RouteRequest | None = None
+) -> MessageRead:
+    """Encaminha a mensagem manualmente (status `routed`).
+
+    Sem corpo: confirma a classificação da IA (exige categoria e prioridade já definidas).
+    Com `category`/`priority`: a pessoa classifica ou corrige; o departamento sai da regra
+    de negócio, a partir da categoria. Aceita mensagens `classified`, `needs_review`,
+    `retry_pending` e `received`.
+    """
+    data = data or RouteRequest()
+    result = repository.route_message(session, message_id, data.category, data.priority)
+    match result:
+        case repository.Routed(message=message):
+            return MessageRead.model_validate(message)
+        case repository.RouteNotFound():
+            raise HTTPException(
+                status_code=http_status.HTTP_404_NOT_FOUND, detail="Mensagem não encontrada"
+            )
+        case repository.RouteWrongStatus(status=status):
+            detail = (
+                "Mensagem já encaminhada"
+                if status is MessageStatus.ROUTED
+                else "Mensagem em processamento pela IA"
+            )
+            raise HTTPException(status_code=http_status.HTTP_409_CONFLICT, detail=detail)
+        case repository.RouteConflict():
+            raise HTTPException(
+                status_code=http_status.HTTP_409_CONFLICT,
+                detail="A mensagem mudou durante o encaminhamento; tente novamente",
+            )
+        case repository.RouteMissingField(field=field):
+            label = "a categoria" if field == "category" else "a prioridade"
+            raise HTTPException(
+                status_code=http_status.HTTP_422_UNPROCESSABLE_CONTENT, detail=f"Informe {label}"
+            )

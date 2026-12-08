@@ -10,11 +10,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from sqlalchemy import ColumnElement, and_, case, func, or_, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy import ColumnElement, and_, case, func, literal, or_, select, update
+from sqlalchemy.orm import InstrumentedAttribute, Session
 
 from app.classification import Classification
 from app.models import Category, Department, Message, MessageStatus, Priority
+from app.routing import DEPARTMENT_BY_CATEGORY
 from app.schemas import MessageCreate
 
 
@@ -323,3 +324,128 @@ def send_to_review_if_retry_pending(session: Session, message_id: uuid.UUID, err
     ).one_or_none()
     session.commit()
     return row is not None
+
+
+# --- Encaminhamento manual (T5) ---------------------------------------------------------
+
+# Status em que uma pessoa pode encaminhar. `processing` fica de fora (a IA está trabalhando)
+# e `routed` também (já encaminhada).
+ROUTABLE_STATUSES = (
+    MessageStatus.CLASSIFIED,
+    MessageStatus.NEEDS_REVIEW,
+    MessageStatus.RETRY_PENDING,
+    MessageStatus.RECEIVED,
+)
+
+
+@dataclass(frozen=True)
+class Routed:
+    message: Message
+
+
+@dataclass(frozen=True)
+class RouteNotFound:
+    pass
+
+
+@dataclass(frozen=True)
+class RouteWrongStatus:
+    """A mensagem existe, mas está em `processing` ou `routed`."""
+
+    status: MessageStatus
+
+
+@dataclass(frozen=True)
+class RouteMissingField:
+    """Faltou informar `category` ou `priority` (e a mensagem não tem o valor)."""
+
+    field: str
+
+
+@dataclass(frozen=True)
+class RouteConflict:
+    """A mensagem ficou mudando durante as tentativas: melhor o cliente tentar de novo."""
+
+
+RouteResult = Routed | RouteNotFound | RouteWrongStatus | RouteMissingField | RouteConflict
+
+_ROUTE_ATTEMPTS = 3
+
+
+def route_message(
+    session: Session,
+    message_id: uuid.UUID,
+    category: Category | None,
+    priority: Priority | None,
+) -> RouteResult:
+    """Encaminha a mensagem (`routed` + `routed_at`) num único UPDATE condicional.
+
+    Sem janela de corrida: o que foi validado vai no próprio WHERE. Quando o corpo não traz
+    `category`, o WHERE exige `category IS NOT NULL` (idem `priority`), então não existe um
+    "li que tinha, depois a IA limpou". O status também está no WHERE, então um PATCH e o
+    reprocessamento não se atropelam: o Postgres serializa os dois UPDATEs na linha e quem
+    chega depois reavalia o WHERE.
+
+    Quando o UPDATE não pega nada, relê a mensagem para explicar o motivo (404, 409 ou 422).
+    Se a mensagem mudou entre o UPDATE e a releitura de forma que o motivo sumiu, tenta de
+    novo (poucas vezes); o resultado devolvido sempre descreve o estado relido. Se esgotar as
+    tentativas, devolve `RouteConflict` (nunca 404 para uma mensagem que existe).
+
+    O departamento é sempre derivado da categoria FINAL (a do corpo ou a que a mensagem já
+    tem), no próprio UPDATE: assim a confirmação sem corpo também corrige um department nulo
+    ou desatualizado.
+
+    Não mexe em `attempts`, `subject`, `suggested_reply`, `model`, `prompt_version` nem
+    `last_error` (fica como histórico de por que foi para revisão).
+    """
+    values: dict[str, object] = {
+        "status": MessageStatus.ROUTED,
+        "routed_at": func.now(),
+        "processing_started_at": None,
+    }
+    conditions = [Message.id == message_id, Message.status.in_(ROUTABLE_STATUSES)]
+    if category is None:
+        conditions.append(Message.category.is_not(None))
+    else:
+        values["category"] = category
+    if priority is None:
+        conditions.append(Message.priority.is_not(None))
+    else:
+        values["priority"] = priority
+
+    # CASE montado a partir do mesmo mapa de `department_for` (a regra fica num lugar só).
+    final_category: ColumnElement[Category] | InstrumentedAttribute[Category | None] = (
+        literal(category, Message.category.type) if category is not None else Message.category
+    )
+    values["department"] = case(
+        *[
+            (final_category == known, literal(department, Message.department.type))
+            for known, department in DEPARTMENT_BY_CATEGORY.items()
+        ],
+        else_=Message.department,
+    )
+
+    for _ in range(_ROUTE_ATTEMPTS):
+        message = session.execute(
+            update(Message)
+            .where(*conditions)
+            .values(values)
+            .returning(Message)
+            .execution_options(populate_existing=True)
+        ).scalar_one_or_none()
+        session.commit()
+        if message is not None:
+            return Routed(message)
+
+        current = session.get(Message, message_id, populate_existing=True)
+        session.commit()  # fecha a transação da leitura: a próxima enxerga o estado novo
+        if current is None:
+            return RouteNotFound()
+        if current.status not in ROUTABLE_STATUSES:
+            return RouteWrongStatus(current.status)
+        if category is None and current.category is None:
+            return RouteMissingField("category")
+        if priority is None and current.priority is None:
+            return RouteMissingField("priority")
+        # Mudou no meio do caminho e agora serviria: tenta o UPDATE de novo.
+    return RouteConflict()

@@ -62,8 +62,21 @@ class MessageRead(BaseModel):
     prompt_version: str | None
     attempts: int
     last_error: str | None
+    # Quando uma pessoa encaminhou a mensagem. Nulo até o PATCH /messages/{id}/route.
+    routed_at: datetime | None
     created_at: datetime
     updated_at: datetime
+
+
+class RouteRequest(BaseModel):
+    """Corpo do PATCH /messages/{id}/route. Tudo opcional: sem nada, confirma a IA."""
+
+    # extra="forbid": "department" não existe aqui de propósito (a regra decide), e um campo
+    # desconhecido vira 422 em vez de ser ignorado em silêncio.
+    model_config = ConfigDict(extra="forbid")
+
+    category: Category | None = None
+    priority: Priority | None = None
 
 
 class MessagePage(BaseModel):
