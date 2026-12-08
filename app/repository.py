@@ -289,6 +289,26 @@ def select_reprocess_candidates(
     return list(session.scalars(query).all())
 
 
+def has_recent_classification(session: Session, within: timedelta) -> bool:
+    """Alguma mensagem foi classificada nos últimos `within`? Prova de que a IA e a chave
+    funcionam (cobre as classificações feitas pelo POST, que não passam pelo reprocessamento).
+
+    Usa `updated_at`: o `onupdate` da coluna vale também para o UPDATE do
+    `save_classification` (que é feito pelo Core do SQLAlchemy), então o valor é a hora da
+    classificação. Um UPDATE posterior (ex.: encaminhar) muda o status para `routed` e sai
+    desta conta, o que só deixa a prova mais rígida.
+    """
+    query = (
+        select(Message.id)
+        .where(
+            Message.status == MessageStatus.CLASSIFIED,
+            Message.updated_at > func.now() - within,
+        )
+        .limit(1)
+    )
+    return session.scalar(query) is not None
+
+
 def send_to_review_if_retry_pending(session: Session, message_id: uuid.UUID, error: str) -> bool:
     """Move uma mensagem de `retry_pending` para `needs_review`, sem somar `attempts`.
 

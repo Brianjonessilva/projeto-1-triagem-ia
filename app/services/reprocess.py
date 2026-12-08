@@ -17,7 +17,12 @@ Erro de configuração (chave, créditos...) e a "mensagem envenenada":
   - classificada: o problema era de A, que vai para `needs_review` com o motivo, e o lote
     continua;
   - qualquer outro resultado não decide: A segue suspeita até a próxima.
-- Se o lote acabar com A ainda suspeita, ela continua em `retry_pending`.
+- Se o lote acabar com A ainda suspeita (sem parar por config), procura outra prova de que
+  o sistema funciona: alguma mensagem classificada neste lote (antes ou depois de A) ou uma
+  classificada no banco nos últimos `orphan_after_minutes` (cobre as feitas pelo POST, caso
+  comum de A sozinha na fila). Com prova, A vai para `needs_review`; sem prova, continua em
+  `retry_pending` (`unresolved_suspect`). Sem isso, A gastaria uma chamada à IA a cada
+  execução para sempre, já que erro de configuração não soma `attempts`.
 """
 
 import logging
@@ -55,9 +60,14 @@ class ReprocessSummary:
     unresolved_suspect: bool = False
 
 
-def _poisoned_reason(original_error: str | None) -> str:
+REASON_NEXT = "outra foi classificada em seguida"
+REASON_BATCH = "outra foi classificada neste lote"
+REASON_RECENT = "o sistema classificou outra mensagem recentemente"
+
+
+def _poisoned_reason(proof: str, original_error: str | None) -> str:
     detail = original_error or "motivo não registrado"
-    return f"erro de configuração só nesta mensagem; outra foi classificada em seguida: {detail}"
+    return f"erro de configuração só nesta mensagem; {proof}: {detail}"
 
 
 def reprocess_pending(
@@ -92,15 +102,40 @@ def reprocess_pending(
             continue
 
         if outcome is Outcome.CLASSIFIED and suspect is not None:
-            _send_suspect_to_review(session_factory, suspect, summary)
+            _send_suspect_to_review(session_factory, suspect, summary, REASON_NEXT)
             suspect = None
 
         _count(summary, outcome)
 
     if suspect is not None and not summary.stopped_by_config:
-        summary.unresolved_suspect = True
-        logger.warning("lote acabou com mensagem suspeita sem veredito: %s", suspect)
+        _decide_leftover_suspect(session_factory, suspect, summary, settings)
     return summary
+
+
+def _decide_leftover_suspect(
+    session_factory: sessionmaker[Session],
+    suspect: uuid.UUID,
+    summary: ReprocessSummary,
+    settings: Settings,
+) -> None:
+    """Fim do lote com suspeita sem veredito: usa outra prova de que o sistema funciona."""
+    proof: str | None = REASON_BATCH if summary.classified > 0 else None
+    if proof is None:
+        try:
+            with session_factory() as session:
+                recent = repository.has_recent_classification(
+                    session, timedelta(minutes=settings.orphan_after_minutes)
+                )
+        except Exception as exc:
+            logger.error("não foi possível buscar classificação recente (%s)", type(exc).__name__)
+            recent = False
+        proof = REASON_RECENT if recent else None
+    if proof is not None:
+        # Se não moveu (alguém mexeu nela por fora), não é mais "sem veredito": sem aviso.
+        _send_suspect_to_review(session_factory, suspect, summary, proof)
+        return
+    summary.unresolved_suspect = True
+    logger.warning("lote acabou com mensagem suspeita sem veredito: %s", suspect)
 
 
 def _count(summary: ReprocessSummary, outcome: Outcome) -> None:
@@ -120,8 +155,11 @@ def _count(summary: ReprocessSummary, outcome: Outcome) -> None:
 
 
 def _send_suspect_to_review(
-    session_factory: sessionmaker[Session], message_id: uuid.UUID, summary: ReprocessSummary
-) -> None:
+    session_factory: sessionmaker[Session],
+    message_id: uuid.UUID,
+    summary: ReprocessSummary,
+    proof: str,
+) -> bool:
     """Move a suspeita para `needs_review` e corrige a contagem (era retry_pending).
 
     Se o UPDATE não pegar nada (alguém mexeu na mensagem por fora), ela continua contada em
@@ -132,16 +170,17 @@ def _send_suspect_to_review(
             message = repository.get_message(session, message_id)
             original = message.last_error if message is not None else None
             moved = repository.send_to_review_if_retry_pending(
-                session, message_id, _poisoned_reason(original)
+                session, message_id, _poisoned_reason(proof, original)
             )
     except Exception as exc:
         # Não derruba o lote: a mensagem fica em retry_pending e entra no próximo comando.
         # Sem a mensagem do erro no log (pode trazer dado do cliente, LGPD).
         logger.error("não foi possível mover a suspeita para revisão (%s)", type(exc).__name__)
-        return
+        return False
     if moved:
         summary.retry_pending -= 1
         summary.needs_review += 1
         logger.warning(
             "mensagem enviada para revisão (erro de configuração só nela): %s", message_id
         )
+    return moved

@@ -259,6 +259,79 @@ def test_config_classified_config_config_reviews_first_and_stops_at_fourth(
     assert summary.unresolved_suspect is False
 
 
+def test_poisoned_message_at_the_end_of_the_batch_goes_to_review(
+    session_factory: sessionmaker[Session], test_settings: Settings
+) -> None:
+    good = [retry_pending_message(session_factory, index) for index in (0, 1)]
+    poisoned = retry_pending_message(session_factory, 2)
+    classifier = FakeClassifier(error_by_content={"mensagem 2": CONFIG_ERROR})
+
+    summary = reprocess_pending(session_factory, classifier, test_settings)
+
+    message = load_message(session_factory, poisoned)
+    assert message.status is MessageStatus.NEEDS_REVIEW
+    assert message.attempts == 0
+    assert message.last_error is not None
+    assert "outra foi classificada neste lote" in message.last_error
+    assert "chave recusada pela IA" in message.last_error
+    assert all(status_of(session_factory, i) is MessageStatus.CLASSIFIED for i in good)
+    assert summary == ReprocessSummary(processed=3, classified=2, needs_review=1)
+
+
+def test_lone_poisoned_message_with_recent_classification_goes_to_review(
+    session_factory: sessionmaker[Session], test_settings: Settings
+) -> None:
+    # Caso comum: as novas são classificadas pelo POST, então só a suspeita está na fila.
+    save_message(session_factory, status=MessageStatus.CLASSIFIED, content="feita pelo POST")
+    poisoned = retry_pending_message(session_factory, 0)
+    classifier = FakeClassifier(error=CONFIG_ERROR)
+
+    summary = reprocess_pending(session_factory, classifier, test_settings)
+
+    message = load_message(session_factory, poisoned)
+    assert message.status is MessageStatus.NEEDS_REVIEW
+    assert message.last_error is not None
+    assert "o sistema classificou outra mensagem recentemente" in message.last_error
+    assert summary == ReprocessSummary(processed=1, needs_review=1)
+
+
+def test_real_classification_counts_as_recent_proof(
+    session_factory: sessionmaker[Session], test_settings: Settings
+) -> None:
+    # Confere que o updated_at muda na classificação de verdade (onupdate do Core).
+    old = save_message(session_factory, content="antiga")
+    age(session_factory, old, updated_at=timedelta(hours=2))
+    from app.services.classification import ClassificationPolicy, classify_message
+
+    classify_message(
+        session_factory,
+        FakeClassifier(),
+        old,
+        ClassificationPolicy.from_settings(test_settings),
+    )
+    poisoned = retry_pending_message(session_factory, 0)
+
+    summary = reprocess_pending(session_factory, FakeClassifier(error=CONFIG_ERROR), test_settings)
+
+    assert status_of(session_factory, poisoned) is MessageStatus.NEEDS_REVIEW
+    assert summary.unresolved_suspect is False
+
+
+@pytest.mark.parametrize("old_classification", [False, True])
+def test_lone_poisoned_message_without_recent_proof_stays_in_retry_pending(
+    session_factory: sessionmaker[Session], test_settings: Settings, old_classification: bool
+) -> None:
+    if old_classification:
+        old = save_message(session_factory, status=MessageStatus.CLASSIFIED, content="velha")
+        age(session_factory, old, updated_at=timedelta(minutes=11))  # limite do teste: 10
+    poisoned = retry_pending_message(session_factory, 0)
+
+    summary = reprocess_pending(session_factory, FakeClassifier(error=CONFIG_ERROR), test_settings)
+
+    assert status_of(session_factory, poisoned) is MessageStatus.RETRY_PENDING
+    assert summary == ReprocessSummary(processed=1, retry_pending=1, unresolved_suspect=True)
+
+
 def test_suspect_that_changed_meanwhile_is_not_overwritten(
     session_factory: sessionmaker[Session], test_settings: Settings
 ) -> None:
