@@ -353,12 +353,37 @@ def test_message_that_keeps_crashing_ends_in_needs_review(
     outcome = classify_message(session_factory, classifier, message_id, POLICY)
 
     message = load_message(session_factory, message_id)
-    assert outcome is Outcome.SKIPPED
+    assert outcome is Outcome.NEEDS_REVIEW  # não SKIPPED: o resumo da T4 conta isso
     assert classifier.calls == []
     assert message.status is MessageStatus.NEEDS_REVIEW
     assert message.attempts == 3
     assert message.last_error == repository.INTERRUPTED_ERROR
     assert message.processing_started_at is None
+
+
+def test_claim_message_tells_gave_up_apart_from_unavailable(
+    session_factory: sessionmaker[Session],
+) -> None:
+    # Os dois casos sem reserva precisam ser distinguíveis: "outro processo tem a reserva"
+    # (None) e "desisti, foi para revisão" (SentToReview).
+    taken = save_message(session_factory)
+    exhausted = save_message(session_factory, status=MessageStatus.PROCESSING, attempts=2)
+    expire_lock(session_factory, exhausted)
+    with session_factory() as session:
+        first = repository.claim_message(session, taken, POLICY.lease, POLICY.max_failures)
+        again = repository.claim_message(session, taken, POLICY.lease, POLICY.max_failures)
+        gave_up = repository.claim_message(session, exhausted, POLICY.lease, POLICY.max_failures)
+        missing = repository.claim_message(session, uuid.uuid4(), POLICY.lease, POLICY.max_failures)
+
+    assert isinstance(first, repository.Claim)
+    assert again is None
+    assert gave_up == repository.SentToReview(exhausted)
+    assert missing is None
+    # Chamar de novo depois de desistir não repete o "desisti": a mensagem já está em revisão.
+    with session_factory() as session:
+        assert (
+            repository.claim_message(session, exhausted, POLICY.lease, POLICY.max_failures) is None
+        )
 
 
 def test_processing_without_start_time_is_not_stuck_forever(
@@ -392,7 +417,7 @@ def test_fresh_lock_is_respected(session_factory: sessionmaker[Session]) -> None
     message_id = save_message(session_factory)
     with session_factory() as session:
         claim = repository.claim_message(session, message_id, POLICY.lease, POLICY.max_failures)
-    assert claim is not None
+    assert isinstance(claim, repository.Claim)
     classifier = FakeClassifier()
 
     assert classify_message(session_factory, classifier, message_id, POLICY) is Outcome.SKIPPED
@@ -467,7 +492,7 @@ class SlowThenRetakenClassifier(FakeClassifier):
         super().__init__(error=error)
         self.session_factory = session_factory
         self.message_id = message_id
-        self.retaken: repository.Claim | None = None
+        self.retaken: repository.Claim | repository.SentToReview | None = None
 
     def classify(self, content: str, first_name: str | None) -> Classification:
         expire_lock(self.session_factory, self.message_id)
@@ -492,7 +517,7 @@ def test_fence_compares_the_start_time_not_only_the_status(
     outcome = classify_message(session_factory, late, message_id, POLICY)
 
     message = load_message(session_factory, message_id)
-    assert late.retaken is not None
+    assert isinstance(late.retaken, repository.Claim)
     assert outcome is Outcome.SKIPPED
     # A reserva de quem retomou continua intacta: nada do atrasado foi gravado.
     assert message.status is MessageStatus.PROCESSING

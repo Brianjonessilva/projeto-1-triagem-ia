@@ -60,6 +60,7 @@ class Outcome(StrEnum):
     # Falha de configuração: a mensagem foi para `retry_pending` sem contar tentativa.
     CONFIG_ERROR = "config_error"
     # Nada feito: mensagem inexistente, já reservada por outro, ou reserva perdida no meio.
+    # (Reserva vencida no limite de falhas não é SKIPPED: é NEEDS_REVIEW.)
     SKIPPED = "skipped"
     # Nem a falha pôde ser registrada (ex.: banco fora do ar). A reserva vence sozinha.
     ERROR = "error"
@@ -108,9 +109,12 @@ def _classify(
     session: Session, classifier: Classifier, message_id: uuid.UUID, policy: ClassificationPolicy
 ) -> Outcome:
     claim = repository.claim_message(session, message_id, policy.lease, policy.max_failures)
+    if isinstance(claim, repository.SentToReview):
+        # A reserva venceu já no limite de falhas: foi para needs_review sem chamar a IA.
+        logger.warning("reserva vencida no limite de falhas, enviada para revisão: %s", message_id)
+        return Outcome.NEEDS_REVIEW
     if claim is None:
-        # Não existe, já foi classificada/encaminhada, outro processo está com ela, ou a
-        # reserva dela venceu já no limite de falhas (foi para needs_review).
+        # Não existe, já foi classificada/encaminhada, ou outro processo está com ela.
         logger.info("mensagem indisponível para classificar (sem reserva): %s", message_id)
         return Outcome.SKIPPED
 

@@ -88,6 +88,15 @@ class Claim:
     customer_name: str
 
 
+@dataclass(frozen=True)
+class SentToReview:
+    """A reserva estava vencida e já no limite de falhas: a mensagem foi para `needs_review`
+    sem chamar a IA. É diferente de None ("não há o que processar"), para quem chamou contar
+    o resultado certo (o resumo do reprocessamento, por exemplo)."""
+
+    message_id: uuid.UUID
+
+
 # Gravado quando uma reserva vence: a execução anterior não terminou (o processo morreu,
 # ou a chamada passou do prazo e o resultado dela será descartado pela cerca).
 INTERRUPTED_ERROR = "processamento interrompido (prazo da reserva vencido)"
@@ -95,14 +104,15 @@ INTERRUPTED_ERROR = "processamento interrompido (prazo da reserva vencido)"
 
 def claim_message(
     session: Session, message_id: uuid.UUID, lease: timedelta, max_failures: int
-) -> Claim | None:
-    """Reserva a mensagem (status `processing` + horário). None: não há o que processar.
+) -> Claim | SentToReview | None:
+    """Reserva a mensagem (status `processing` + horário). None: não há o que processar
+    (não existe, já terminou, ou outro processo tem a reserva).
 
     Também retoma uma reserva vencida (`processing` há mais que o prazo). A execução que a
     tinha não terminou, então isso **conta como uma falha** (`attempts + 1`). Sem contar,
     uma mensagem que derruba o processo (falta de memória, por exemplo) seria retomada para
     sempre. Se essa falha chegar ao limite, a mensagem vai para `needs_review` em vez de
-    ser reservada de novo.
+    ser reservada de novo, e o retorno é `SentToReview`.
     """
     stale = and_(
         Message.status == MessageStatus.PROCESSING,
@@ -127,7 +137,7 @@ def claim_message(
     ).one_or_none()
     if gave_up is not None:
         session.commit()
-        return None
+        return SentToReview(message_id)
 
     # 2) Reserva normal, ou retomada de uma vencida (que soma a falha da execução interrompida).
     row = session.execute(
