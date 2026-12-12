@@ -39,10 +39,11 @@ o que acontece quando a IA erra e o que acontece quando ela sai do ar é o nosso
 | Status (no código) | Significado |
 |---|---|
 | `received` | Mensagem salva, ainda não classificada |
+| `processing` | Reservada: a IA está classificando agora (etapa 4) |
 | `classified` | A IA classificou e a resposta passou na validação |
-| `retry_pending` | A IA estava fora do ar ou demorou demais; vai ser reprocessada |
-| `needs_review` | A IA devolveu algo inválido; uma pessoa precisa classificar |
-| `routed` | Uma pessoa confirmou e encaminhou ao departamento |
+| `retry_pending` | A IA estava fora do ar, ou houve erro de configuração; vai ser reprocessada |
+| `needs_review` | A IA devolveu algo inválido, ou falhou vezes demais; uma pessoa precisa classificar |
+| `routed` | Uma pessoa confirmou ou corrigiu e encaminhou ao departamento |
 
 ## Etapas
 
@@ -82,25 +83,37 @@ para os testes rodarem sem gastar com a API.
   `received`; o GET em seguida mostrou `classified`, `billing`/`medium`, departamento `finance` e a
   resposta sugerida, sem prometer prazo nem estorno. Prints na seção "Demonstração" do README.
 
-### Etapa 4 — Resiliência
-Tempo limite e novas tentativas nas chamadas à IA. Se a IA cair, a mensagem fica
-em `retry_pending` e pode ser reprocessada depois. Se a IA responder algo inválido,
-vai para `needs_review`. Testes que simulam cada falha.
+### Etapa 4 — Resiliência ✅
+Cada falha da IA ganhou um tipo (temporária, da mensagem, de configuração), e o tipo decide o
+próximo status: `retry_pending` ou `needs_review`. Uma reserva (`processing`) impede que dois
+processos classifiquem a mesma mensagem. O comando `uv run python -m app.reprocess` tenta de novo
+as mensagens paradas, e o `PATCH /messages/{id}/route` deixa uma pessoa confirmar ou corrigir e
+encaminhar. Detalhes no README, em "Quando a IA falha".
 
-> **Atenção:** o SDK da Anthropic já repete sozinho até 2 vezes (timeout, 429, 5xx), e o
-> tempo limite de cada tentativa vem de `ANTHROPIC_TIMEOUT_SECONDS`. Esta etapa não deve criar
-> outra camada de tentativas por cima da do SDK, senão cada falha vira até 9 chamadas.
+- **Aceite (cenário do vídeo):** "IA fora do ar; todas as mensagens recebidas nesse período ficam
+  guardadas e são processadas quando ela volta." Virou um teste de integração: 5 mensagens chegam
+  com a IA fora do ar, todas respondem 201 e ficam `retry_pending`; a IA volta, o reprocessamento
+  roda e as 5 ficam `classified`, com exatamente 5 chamadas à IA.
+- **Resolvido o que estava anotado na etapa 3:** sem camada de tentativas por cima da do SDK;
+  a mensagem é reservada (`processing`) antes de chamar a IA; as `received` órfãs entram no
+  reprocessamento; erro de configuração ganhou tratamento próprio (não soma `attempts`).
+- **Teste manual com a API real (2026-12-11):** a chave da API tinha vencido em 06/12, então o
+  cenário "IA com problema de configuração" era real.
+  - POST com a chave vencida → `retry_pending`, `attempts: 0`, `last_error: "chave da API recusada (401)"`.
+  - Reprocessamento com 1 mensagem só (a segunda ainda não tinha sido enviada): suspeita sem
+    veredito, aviso no resumo, saída 0. Isso testou sem querer o caso corrigido no `534988f`.
+  - Reprocessamento com 2 mensagens: dois 401, "dois erros de configuração seguidos: lote
+    interrompido", aviso de ATENÇÃO e as duas continuaram `retry_pending`.
+  - Chave nova no `.env` → reprocessamento: dois `200 OK`, 2 processadas, 2 classificadas.
+  - `PATCH /route` com `{"category": "billing", "priority": "low"}` → 200, `routed`, `finance`,
+    `routed_at` preenchido.
+  - O mesmo corpo aplicado por engano na mensagem de acesso à conta, que a IA tinha classificado
+    certo, também foi aceito: o sistema obedece à correção humana, como deve. Isso gerou uma ideia
+    para a etapa 6 (abaixo).
+  - Prints na seção "Demonstração" do README.
 
-> **Anotado na etapa 3 (revisão da T5):**
-> - Duas execuções ao mesmo tempo para a mesma mensagem podem chamar a IA duas vezes. Ao
->   reprocessar, travar a linha (`SELECT ... FOR UPDATE SKIP LOCKED`) ou marcar a mensagem como
->   "em processamento" antes de chamar a IA.
-> - Mensagem órfã: se a aplicação reiniciar entre o 201 e a tarefa, ela fica `received` sem
->   tentativa. Prever o reprocessamento das `received` antigas.
-> - Erro de configuração (sem chave) não se resolve tentando de novo: decidir se ele conta
->   em `attempts` ou ganha um tratamento próprio.
-
-- **Você aprende:** tratamento de falhas, o que o vídeo chama de "integrar uma tecnologia que você não controla".
+- **Você aprende:** tratamento de falhas, o que o vídeo chama de "integrar uma tecnologia que você não controla";
+  concorrência no banco (UPDATE condicional, reserva com prazo, cerca).
 
 ### Etapa 5 — Avaliação da IA
 Um conjunto de 50 mensagens fictícias classificadas à mão. Um script compara o que
@@ -116,6 +129,11 @@ mais erra). Serve para provar se uma mudança de prompt ou de modelo melhorou ou
 ### Etapa 6 — Painel
 Página web simples para a equipe ver os atendimentos, filtrar por categoria,
 prioridade e status, revisar a resposta sugerida e encaminhar.
+
+> **Anotado na etapa 4 (teste manual):** ao encaminhar com correção, guardar a classificação
+> original da IA (categoria e prioridade) antes de sobrescrever. Hoje o `PATCH` substitui os
+> valores, e a sugestão da IA se perde. Guardada, ela serve para auditoria (quem mudou o quê) e
+> vira dado de avaliação: cada correção humana é um exemplo de onde a IA errou (etapa 5).
 
 ### Etapa 7 — Acabamento
 README completo, limitações conhecidas, demonstração em vídeo/GIF, Docker para
@@ -172,6 +190,30 @@ entrada por WhatsApp/e-mail/Instagram, várias empresas no mesmo sistema
   registra o motivo em `last_error`, em vez de o POST falhar.
 - **Falha na etapa 3 não muda o status:** a mensagem continua `received`, com `attempts` e
   `last_error`. Os status `retry_pending` e `needs_review` são decisão da etapa 4. `attempts`
-  conta só as tentativas que falharam.
+  conta só as tentativas que falharam. *(Substituída na etapa 4: agora o tipo da falha decide o status.)*
+- **Reserva por status `processing` + horário + cerca, sem segurar trava do banco (etapa 4):**
+  segurar um `SELECT ... FOR UPDATE` durante a chamada à IA (45 s ou mais) prenderia uma conexão
+  do pool e travaria a linha para o `PATCH`. O `UPDATE` condicional garante que só um processo
+  reserva; a cerca descarta a gravação de quem perdeu a reserva por prazo vencido.
+- **Sem `SKIP LOCKED` na escolha do lote (etapa 4):** a trava sumiria quando a transação da
+  seleção terminasse, antes do processamento. A segurança vem só do `UPDATE` condicional.
+- **Erro de configuração não soma `attempts` (etapa 4):** o defeito é do sistema. Se somasse,
+  uma chave vencida mandaria todas as mensagens boas para a revisão humana.
+- **400 genérico conta como configuração, e 413 como problema da mensagem (etapa 4):** o 400
+  costuma valer para todas (créditos, pedido mal montado). A proteção contra uma mensagem que
+  cause 400 sozinha é a regra da "suspeita" no reprocessamento.
+- **`attempts` conta execuções que falharam, não requisições (etapa 4):** quem repete dentro de
+  uma execução é só o SDK. Pior caso: `MAX_CLASSIFICATION_FAILURES × 3` requisições por mensagem.
+- **Reprocessamento por comando, não por rota nem por tarefa dentro da API (etapa 4):** uma rota
+  sem login deixaria qualquer um disparar gasto com a IA; uma tarefa dentro da API rodaria uma vez
+  por cópia e morreria junto com ela. Códigos de saída: 0 terminou, 1 parou por configuração,
+  2 falha inesperada.
+- **`PATCH` recalcula o departamento pela regra (etapa 4):** o corpo não aceita `department`.
+  Exceções, se a empresa quiser, entram como regra nova e testada.
+- **Encaminhar exige categoria e prioridade, e mantém o `last_error` (etapa 4):** a prioridade
+  ordena o trabalho do departamento, então não pode faltar. O `last_error` fica como histórico de
+  por que a mensagem foi para revisão.
+- **`model` e `prompt_version` expostos na API (etapa 4):** dá para ver, em cada mensagem, quem a
+  classificou.
 - **Erro inesperado sem texto do cliente (etapa 3):** o `last_error` guarda só o tipo do erro
   (ex.: `RuntimeError`), porque a mensagem da exceção pode conter o conteúdo enviado.
