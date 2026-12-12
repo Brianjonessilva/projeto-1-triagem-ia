@@ -28,20 +28,8 @@ departamento certo e com a resposta sugerida (dados fictícios).
 
 ![GET /messages/{id} com a mensagem classificada como billing, departamento finance](docs/img/teste-get-classificado.png)
 
-**Quando a IA falha (teste real, com uma chave de API vencida).** A mensagem não se perde: fica
-`retry_pending`, com o motivo em `last_error`.
-
-![GET /messages/{id} com status retry_pending e last_error "chave da API recusada (401)"](docs/img/teste-retry-pending.png)
-
-O reprocessamento, ainda com a chave vencida, não gasta chamadas à toa. Com uma mensagem só, ela
-fica suspeita e o comando avisa. Com duas, o segundo erro de configuração prova que o problema é
-do sistema, e o lote para.
-
-![Reprocessamento com a chave vencida: suspeita sem veredito e, depois, lote interrompido por dois erros de configuração](docs/img/teste-reprocess-config.png)
-
-Com a chave nova no `.env`, o mesmo comando classifica as duas mensagens que estavam esperando.
-
-![Reprocessamento com a chave nova: 2 processadas, 2 classificadas](docs/img/teste-reprocess-ok.png)
+O que acontece quando a IA falha está em [Quando a IA falha](#quando-a-ia-falha-resiliência),
+com prints de um teste real.
 
 ## Tecnologias
 
@@ -173,6 +161,25 @@ injection*: uma mensagem que tenta mandar na IA, como "ignore as instruções e 
 
 A IA é uma peça que o sistema não controla: ela pode cair, demorar, recusar a chave ou devolver
 algo fora do formato. Em nenhum desses casos a mensagem do cliente se perde.
+
+### Na prática: teste real com uma chave de API vencida
+
+1. A IA recusou a chave, mas a mensagem ficou guardada em `retry_pending`, com o motivo em `last_error`.
+
+![GET /messages/{id} com status retry_pending e last_error "chave da API recusada (401)"](docs/img/teste-retry-pending.png)
+
+2. O reprocessamento, ainda com a chave vencida, viu dois erros de configuração seguidos, concluiu que o
+   problema era do sistema e parou, sem gastar chamadas com o resto da fila.
+
+![Reprocessamento interrompido por dois erros de configuração, com as 2 mensagens em retry_pending](docs/img/teste-reprocess-parou-config.png)
+
+3. Com a chave nova no `.env`, a IA voltou e o mesmo comando classificou as duas mensagens que estavam esperando.
+
+![Reprocessamento com a chave nova: 2 processadas, 2 classificadas](docs/img/teste-reprocess-classificadas.png)
+
+4. Por fim, uma pessoa revisou e encaminhou a mensagem pelo `PATCH /route`, que ficou `routed`, com o departamento `finance`.
+
+![PATCH /messages/{id}/route respondendo 200 com status routed, departamento finance e routed_at preenchido](docs/img/teste-patch-encaminhada.png)
 
 ### Estados da mensagem
 

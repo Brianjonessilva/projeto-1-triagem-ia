@@ -110,7 +110,7 @@ encaminhar. Detalhes no README, em "Quando a IA falha".
   - O mesmo corpo aplicado por engano na mensagem de acesso à conta, que a IA tinha classificado
     certo, também foi aceito: o sistema obedece à correção humana, como deve. Isso gerou uma ideia
     para a etapa 6 (abaixo).
-  - Prints na seção "Demonstração" do README.
+  - Prints no README, na seção "Quando a IA falha".
 
 - **Você aprende:** tratamento de falhas, o que o vídeo chama de "integrar uma tecnologia que você não controla";
   concorrência no banco (UPDATE condicional, reserva com prazo, cerca).
