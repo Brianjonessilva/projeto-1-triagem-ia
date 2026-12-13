@@ -33,7 +33,8 @@ def test_dataset_has_50_cases_spread_over_categories_and_priorities(cases: list[
     assert len(cases) == 50
     categories = Counter(case.category for case in cases)
     priorities = Counter(case.priority for case in cases)
-    assert all(categories[category] >= 8 for category in Category), categories
+    # 7, e não 8: a revisão passou o account-access-08 para technical_support (o id ficou).
+    assert all(categories[category] >= 7 for category in Category), categories
     assert all(priorities[priority] >= 8 for priority in Priority), priorities
 
 
