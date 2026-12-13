@@ -42,6 +42,9 @@ jobs:
       - name: Instalar uv
         # Versão exata (não "v10"): a action só muda quando a gente decidir atualizar.
         uses: astral-sh/setup-uv@v10.4.2
+        with:
+          # Mesma versão do uv da imagem (Dockerfile). Um teste confere que as duas batem.
+          version: "0.13.12"
 
       - name: Instalar dependências
         run: uv sync --locked
@@ -69,3 +72,40 @@ jobs:
 
       - name: Testes (pytest, incluindo integração com o Postgres)
         run: uv run pytest
+
+  # Constrói a imagem e sobe tudo como o Brian sobe no computador: docker compose up.
+  # Job separado porque o Postgres de serviço do job "qualidade" já ocupa a porta 5432.
+  imagem:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Versão do Docker Compose
+        run: docker compose version
+
+      # Sem chave da API: a API sobe do mesmo jeito (as mensagens ficariam em retry_pending).
+      - name: Construir e subir (banco, migrations e API)
+        run: docker compose up -d --build --wait
+
+      - name: A API responde no /health
+        run: curl --fail --silent --show-error http://127.0.0.1:8000/health
+
+      - name: A imagem não roda como root
+        run: test "$(docker compose exec -T api id -u)" != "0"
+
+      - name: Nenhum .env dentro da imagem
+        run: |
+          found=$(docker compose exec -T api sh -c 'find / -name ".env*" -not -path "/proc/*" 2>/dev/null')
+          if [ -n "$found" ]; then echo "Arquivo .env na imagem: $found"; exit 1; fi
+
+      - name: As migrations chegaram ao head
+        run: docker compose run --rm -T migrate alembic current | grep -q "(head)"
+
+      - name: Logs, se algo falhou
+        if: failure()
+        run: docker compose logs
+
+      - name: Desligar e apagar o banco descartável
+        if: always()
+        run: docker compose down -v
