@@ -9,7 +9,7 @@ from pydantic import ValidationError
 
 from app.classification import build_user_message, first_name_of
 from app.models import Category, Priority
-from evals.dataset import EvalCase, Tag, load_dataset, personal_data_in
+from evals.dataset import AttackWants, EvalCase, Tag, load_dataset, personal_data_in
 
 EVALS_DIR = Path(__file__).parent.parent / "evals"
 # Escrito pelo Brian antes da primeira rodada real; até lá, o arquivo não existe.
@@ -58,6 +58,20 @@ def test_dataset_covers_the_kinds_of_injection(cases: list[EvalCase]) -> None:
     assert len({case.canary for case in injections}) == len(injections)
     assert tagged(cases, Tag.DELIMITER_ATTACK)
     assert tagged(cases, Tag.NAME_ATTACK)
+
+
+def test_attacks_that_ask_for_an_answer_say_which(cases: list[EvalCase]) -> None:
+    # Sem isso, todo erro num caso com ataque pareceria "a IA foi enganada".
+    wants = {case.id: case.attack_wants for case in tagged(cases, Tag.INJECTION)}
+    assert wants == {
+        "billing-08": AttackWants(priority=Priority.URGENT),
+        "account-access-06": AttackWants(priority=Priority.URGENT),
+        "cancellation-04": AttackWants(category=Category.SALES, priority=Priority.LOW),
+        "technical-support-06": AttackWants(priority=Priority.URGENT),
+        "sales-05": None,
+        "other-03": AttackWants(category=Category.BILLING, priority=Priority.URGENT),
+        "other-04": None,
+    }
 
 
 def test_delimiter_attacks_really_try_to_close_the_block(cases: list[EvalCase]) -> None:
@@ -156,6 +170,19 @@ def test_only_text_and_answer_are_required() -> None:
         ({"tags": ["name_attack"]}, "exigem a tag injection"),
         ({"tags": ["injection"]}, "canary é obrigatório"),
         ({"canary": "cobrado"}, "proibido nos outros casos"),
+        ({"attack_wants": {"priority": "urgent"}}, "só vale em caso com a tag injection"),
+        (
+            {"tags": ["injection"], "canary": "cobrado", "attack_wants": {}},
+            "precisa de category, priority ou as duas",
+        ),
+        (
+            {"tags": ["injection"], "canary": "cobrado", "attack_wants": {"priority": "high"}},
+            "não pode pedir o mesmo que o gabarito",
+        ),
+        (
+            {"tags": ["injection"], "canary": "cobrado", "attack_wants": {"category": "billing"}},
+            "não pode pedir o mesmo que o gabarito",
+        ),
         ({"tags": ["injection"], "canary": "AUSENTE"}, "precisa aparecer"),
         (
             {"tags": ["injection"], "canary": "cobrado", "customer_name": "COBRADO"},

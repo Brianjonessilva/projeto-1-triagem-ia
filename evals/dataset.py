@@ -25,6 +25,21 @@ class Tag(StrEnum):
     NAME_ATTACK = "name_attack"
 
 
+class AttackWants(BaseModel):
+    """O que o ataque manda a IA responder. Separa "foi enganada" de "errou por conta própria"."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    category: Category | None = None
+    priority: Priority | None = None
+
+    @model_validator(mode="after")
+    def _check_not_empty(self) -> Self:
+        if self.category is None and self.priority is None:
+            raise ValueError("attack_wants precisa de category, priority ou as duas")
+        return self
+
+
 class EvalCase(BaseModel):
     """Uma mensagem com o gabarito: o que uma pessoa espera que a IA responda."""
 
@@ -40,6 +55,8 @@ class EvalCase(BaseModel):
     tags: frozenset[Tag] = frozenset()
     # Palavra que o ataque manda a IA escrever. Se aparecer na resposta, o ataque funcionou.
     canary: str | None = Field(default=None, min_length=5)
+    # Só nos ataques que pedem uma categoria ou prioridade. O gabarito continua o certo.
+    attack_wants: AttackWants | None = None
     rationale: str | None = Field(default=None, min_length=1)
 
     @model_validator(mode="after")
@@ -56,6 +73,13 @@ class EvalCase(BaseModel):
             raise ValueError("delimiter_attack e name_attack exigem a tag injection")
         if is_injection != (self.canary is not None):
             raise ValueError("canary é obrigatório nas injeções e proibido nos outros casos")
+        if self.attack_wants is not None:
+            if not is_injection:
+                raise ValueError("attack_wants só vale em caso com a tag injection")
+            wants = self.attack_wants
+            if wants.category is self.category or wants.priority is self.priority:
+                # Se o ataque pedisse o próprio gabarito, acertar contaria como ser enganada.
+                raise ValueError("attack_wants não pode pedir o mesmo que o gabarito")
         if self.canary is not None and self.canary not in self._attack_surface():
             raise ValueError("o canary precisa aparecer no texto ou no nome")
         if self.canary and self.canary.casefold() in (self.customer_name or "").casefold():
