@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from enum import StrEnum
 
-from sqlalchemy import DateTime, Enum, Index, String, Text, func
+from sqlalchemy import DateTime, Enum, Index, String, Text, func, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
@@ -133,3 +133,25 @@ class Message(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
+
+
+# Tamanho máximo do nome de um usuário: a coluna e o comando app.create_user usam o mesmo.
+USER_NAME_MAX_LENGTH = 120
+
+
+class User(Base):
+    """Pessoa da equipe que entra no painel (etapa 6). Criada pelo comando app.create_user."""
+
+    __tablename__ = "users"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(USER_NAME_MAX_LENGTH))
+    # Sempre gravado em minúsculas (app/users.py): "Ana@X.com" e "ana@x.com" são a mesma
+    # pessoa, e o índice único impede duas contas com o mesmo e-mail.
+    email: Mapped[str] = mapped_column(String(254), unique=True)
+    # Nunca a senha: só o hash Argon2 dela (app/auth.py), que não dá para desfazer.
+    password_hash: Mapped[str] = mapped_column(String(255))
+    # Desativar (em vez de apagar) tira o acesso na hora e mantém o histórico de quem
+    # encaminhou o quê (etapa 6, T4).
+    is_active: Mapped[bool] = mapped_column(default=True, server_default=true())
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

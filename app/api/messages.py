@@ -1,4 +1,10 @@
-"""Rotas de mensagens: receber, listar e ver detalhes."""
+"""Rotas de mensagens: receber, listar, ver detalhes e encaminhar.
+
+Quem pode o quê (etapa 6, T3):
+- `POST /messages` é aberto: é por ele que chega a mensagem do cliente.
+- Listar, ver o detalhe e encaminhar exigem login (o mesmo do painel). Sem login, 401.
+  Essas rotas mostram dados de clientes (nome, e-mail, texto) e mudam o atendimento.
+"""
 
 import uuid
 from typing import Annotated
@@ -8,6 +14,7 @@ from fastapi import status as http_status
 from sqlalchemy.orm import Session, sessionmaker
 
 from app import repository
+from app.auth import API_401_RESPONSE, get_api_user
 from app.classification import Classifier
 from app.config import Settings, get_settings
 from app.db import get_session, get_session_factory
@@ -19,6 +26,8 @@ router = APIRouter(prefix="/messages", tags=["messages"])
 
 # Uma sessão do banco por requisição (veja app/db.py). Nos testes, pode ser trocada.
 SessionDep = Annotated[Session, Depends(get_session)]
+# Exige login nas rotas que usam isto em `dependencies` (veja app/auth.py, get_api_user).
+REQUIRE_LOGIN = [Depends(get_api_user)]
 
 
 def get_classifier(request: Request) -> Classifier:
@@ -55,7 +64,7 @@ def create_message(
     return MessageCreated(id=message.id, status=message.status)
 
 
-@router.get("")
+@router.get("", dependencies=REQUIRE_LOGIN, responses=API_401_RESPONSE)
 def list_messages(
     session: SessionDep,
     status: MessageStatus | None = None,
@@ -76,7 +85,11 @@ def list_messages(
     )
 
 
-@router.get("/{message_id}", responses={404: {"description": "Mensagem não encontrada"}})
+@router.get(
+    "/{message_id}",
+    dependencies=REQUIRE_LOGIN,
+    responses={**API_401_RESPONSE, 404: {"description": "Mensagem não encontrada"}},
+)
 def get_message(message_id: uuid.UUID, session: SessionDep) -> MessageRead:
     """Detalhe de uma mensagem. Um id que não é UUID válido já volta 422 sozinho."""
     message = repository.get_message(session, message_id)
@@ -89,7 +102,9 @@ def get_message(message_id: uuid.UUID, session: SessionDep) -> MessageRead:
 
 @router.patch(
     "/{message_id}/route",
+    dependencies=REQUIRE_LOGIN,
     responses={
+        **API_401_RESPONSE,
         404: {"description": "Mensagem não encontrada"},
         409: {"description": "Mensagem em processamento pela IA ou já encaminhada"},
         422: {"description": "Faltou informar a categoria ou a prioridade"},

@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+
+{% block content %}
+<article class="login-card">
+  <header>
+    <h1>Entrar</h1>
+    <p>Painel da equipe de atendimento</p>
+  </header>
+  {#- role="alert" faz leitores de tela anunciarem o erro assim que a página abre. #}
+  {% if error %}<p role="alert" class="login-error">{{ error }}</p>{% endif %}
+  <form method="post" action="/login">
+    {#- Para onde voltar depois de entrar (a página que a pessoa tentou abrir). #}
+    <input type="hidden" name="next" value="{{ next }}">
+    <label>
+      E-mail
+      <input type="email" name="email" value="{{ email }}" autocomplete="username" required autofocus>
+    </label>
+    <label>
+      Senha
+      <input type="password" name="password" autocomplete="current-password" required>
+    </label>
+    <button type="submit">Entrar</button>
+  </form>
+</article>
+{% endblock %}

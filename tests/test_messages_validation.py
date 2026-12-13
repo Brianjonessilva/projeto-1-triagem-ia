@@ -95,9 +95,30 @@ def test_422_says_which_field_is_wrong(client: TestClient) -> None:
         "priority=alta",
     ],
 )
+@pytest.mark.usefixtures("api_login_bypass")
 def test_list_with_invalid_query_returns_422(client: TestClient, query: str) -> None:
     assert client.get(f"/messages?{query}").status_code == 422
 
 
+@pytest.mark.usefixtures("api_login_bypass")
 def test_detail_with_invalid_id_returns_422(client: TestClient) -> None:
     assert client.get("/messages/123").status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("GET", "/messages?limit=0"),
+        ("GET", "/messages/123"),
+        ("PATCH", "/messages/nao-e-uuid/route"),
+    ],
+)
+def test_without_login_the_answer_is_401_before_validation(
+    client: TestClient, method: str, path: str
+) -> None:
+    # Sem login, nem a validação responde: um 422 já contaria algo sobre a rota a quem
+    # não tem acesso.
+    response = client.request(method, path)
+
+    assert response.status_code == 401
+    assert "Login necessário" in response.json()["detail"]

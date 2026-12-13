@@ -3,11 +3,13 @@
 from functools import lru_cache
 from typing import Literal, Self
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Folga do prazo da trava para as esperas do SDK entre as tentativas (veja o validador).
 LEASE_MARGIN_SECONDS = 60
+# Tamanho mínimo da chave que assina o cookie de sessão em produção.
+MIN_SESSION_KEY_LENGTH = 32
 
 
 class Settings(BaseSettings):
@@ -42,6 +44,56 @@ class Settings(BaseSettings):
     orphan_after_minutes: int = Field(default=10, ge=1)
     # Mensagem `processing` há mais que isto é de um processo que morreu: outro pode retomar.
     processing_lease_minutes: int = Field(default=10, ge=1)
+
+    # Login do painel (etapa 6).
+    # Chave que assina o cookie da sessão: quem a conhece consegue forjar um login, então
+    # ela é segredo, como a senha do banco. Obrigatória em produção. Fora dela, se faltar,
+    # a aplicação sorteia uma ao ligar (e todo mundo precisa entrar de novo a cada reinício).
+    session_secret_key: SecretStr | None = None
+    # Depois de quanto tempo sem usar o painel a pessoa precisa entrar de novo.
+    session_max_age_hours: int = Field(default=8, ge=1)
+    # Depois de quanto tempo do login a pessoa precisa entrar de novo, mesmo usando o painel
+    # sem parar. Sem este teto, um cookie copiado e usado de tempos em tempos valeria para
+    # sempre (cada uso renova o prazo acima).
+    session_absolute_max_hours: int = Field(default=12, ge=1)
+
+    @field_validator("session_secret_key", mode="before")
+    @classmethod
+    def blank_session_key_is_missing(cls, value: object) -> object:
+        """`SESSION_SECRET_KEY=` vazia no .env vale como "sem chave", e não como chave vazia.
+
+        Uma chave vazia assinaria o cookie com um segredo que todo mundo conhece.
+        """
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @model_validator(mode="after")
+    def absolute_limit_covers_idle_limit(self) -> Self:
+        """O teto desde o login não pode ser menor que o prazo sem uso: não faria sentido."""
+        if self.session_absolute_max_hours < self.session_max_age_hours:
+            raise ValueError(
+                "SESSION_ABSOLUTE_MAX_HOURS precisa ser maior ou igual a SESSION_MAX_AGE_HOURS"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def production_has_a_session_key(self) -> Self:
+        """Em produção, a chave da sessão precisa existir e ser longa (difícil de adivinhar).
+
+        Uma chave sorteada a cada início não serve ali: com dois servidores, cada um teria a
+        sua, e o login feito num não valeria no outro.
+        """
+        if self.environment != "production":
+            return self
+        key = self.session_secret_key
+        if key is None or len(key.get_secret_value()) < MIN_SESSION_KEY_LENGTH:
+            raise ValueError(
+                f"Em produção, SESSION_SECRET_KEY é obrigatória e precisa de pelo menos "
+                f"{MIN_SESSION_KEY_LENGTH} caracteres. Gere uma com: "
+                'python -c "import secrets; print(secrets.token_urlsafe(48))"'
+            )
+        return self
 
     @model_validator(mode="after")
     def lease_outlasts_one_call(self) -> Self:

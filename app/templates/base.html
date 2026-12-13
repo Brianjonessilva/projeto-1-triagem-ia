@@ -1,27 +1,71 @@
-{#- Layout comum a todas as páginas do painel.
-    Cada página começa com {% extends "base.html" %} e preenche o bloco "content".
-    Comentários entre {# e #} são do Jinja2: somem antes de a página chegar ao navegador. -#}
 <!DOCTYPE html>
+{#- Layout comum a todas as páginas do painel.
+    Cada página começa com extends "base.html" e preenche o bloco "content".
+    Este é um comentário do Jinja2: ele some antes de a página chegar ao navegador.
+    Cuidado: dentro de um comentário, nunca escreva o par que o fecha (chave + cerquilha), nem
+    citando: o Jinja2 fecha o comentário ali, e o resto do texto aparece na página.
+    O DOCTYPE vem antes de tudo: qualquer texto antes dele joga o navegador no "modo de
+    compatibilidade" (quirks mode), com regras de layout antigas. #}
 <html lang="pt-BR">
 <head>
   <meta charset="utf-8">
+  {#- Responsivo: no celular, a página usa a largura real da tela, sem "zoom out". #}
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  {#- Avisa o navegador que a página tem os dois temas (barras de rolagem, campos nativos). #}
+  <meta name="color-scheme" content="light dark">
   <title>{{ title }} · Triagem IA</title>
   {#- Pico CSS: deixa o HTML comum (tabelas, formulários, botões) com cara boa, sem classes
       nem build. Cópia fixa em app/static/vendor, para o painel não depender de um CDN. #}
   <link rel="stylesheet" href="/static/vendor/pico.min.css">
+  {#- Estilos próprios do painel, por cima do Pico (cabeçalho, cartão de login, chave de tema). #}
+  <link rel="stylesheet" href="/static/painel.css">
+  {#- Tema claro/escuro. Sem "defer" de propósito: aplica o tema antes de a página aparecer,
+      para ela não piscar clara antes de escurecer (veja app/static/theme.js). #}
+  <script src="/static/theme.js"></script>
   {#- HTMX: lê atributos como hx-get e hx-target no HTML e faz as requisições sozinho.
-      "defer" baixa o script sem travar a página e só o executa depois de ela carregar. #}
+      "defer" baixa o script sem travar a página e só o executa depois de ela carregar.
+      A configuração abaixo o deixa compatível com a política de segurança das páginas
+      (app/security_headers.py): sem injetar um <style> próprio na página e sem rodar
+      código escrito em atributos do HTML (eval). #}
+  <meta name="htmx-config" content='{"includeIndicatorStyles": false, "allowEval": false}'>
   <script src="/static/vendor/htmx.min.js" defer></script>
 </head>
-<body>
-  <header class="container">
-    <nav>
-      <ul>
-        <li><strong>Triagem IA</strong></li>
+<body class="{% block body_class %}{% endblock %}">
+  {#- A barra do cabeçalho vai de ponta a ponta da tela; o conteúdo dela (nav.container)
+      fica alinhado com o conteúdo da página, na mesma largura máxima. #}
+  <header class="app-header">
+    {#- Três grupos: marca, menu (só para quem entrou) e ações (tema, sair). No computador
+        ficam numa linha; no celular, o menu desce para uma segunda linha (painel.css). #}
+    <nav class="container">
+      <ul class="nav-brand">
+        <li><strong class="brand">Triagem IA</strong></li>
       </ul>
-      <ul>
+      {#- O menu só aparece para quem entrou. "user" vem do contexto de cada página. #}
+      {% if user %}
+      <ul class="nav-menu">
         <li><a href="/painel">Mensagens</a></li>
+        <li class="user-name">{{ user.name }}</li>
+      </ul>
+      {% endif %}
+      <ul class="nav-actions">
+        <li>
+          {#- Chave de tema: um checkbox com role="switch", que o Pico desenha como uma chave
+              de arrastar, com sol (claro) ou lua (escuro) na bolinha: veja app/static/painel.css.
+              Quem troca o tema é o app/static/theme.js. No celular, o texto some da tela, mas
+              continua para leitores de tela. #}
+          <label class="theme-switch">
+            <input type="checkbox" role="switch" id="theme-toggle">
+            <span class="theme-switch-text">Tema escuro</span>
+          </label>
+        </li>
+        {% if user %}
+        <li>
+          {#- Sair é um formulário POST, e não um link: veja app/login.py. #}
+          <form method="post" action="/logout" class="logout-form">
+            <button type="submit" class="secondary outline">Sair</button>
+          </form>
+        </li>
+        {% endif %}
       </ul>
     </nav>
   </header>

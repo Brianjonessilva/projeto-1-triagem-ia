@@ -9,8 +9,10 @@ from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
 from app.api.messages import get_classifier
+from app.auth import get_api_user
 from app.config import Settings, get_settings
 from app.main import create_app
+from app.models import User
 from tests.fakes import FakeClassifier
 
 # Banco SÓ dos testes: "triagem_test", e não o "triagem" que você usa no dia a dia.
@@ -45,6 +47,8 @@ def test_settings() -> Settings:
         database_url=SecretStr(TEST_DATABASE_URL),
         # Explícito: mesmo que ANTHROPIC_API_KEY exista no ambiente, os testes não usam.
         anthropic_api_key=None,
+        # Chave fixa: sem ela, a aplicação sorteia uma e avisa no log a cada teste.
+        session_secret_key=SecretStr("chave-de-teste-para-assinar-o-cookie"),
     )
 
 
@@ -64,3 +68,15 @@ def client(test_settings: Settings, fake_classifier: FakeClassifier) -> Iterator
     app.dependency_overrides[get_classifier] = lambda: fake_classifier
     with TestClient(app) as test_client:
         yield test_client
+
+
+@pytest.fixture
+def api_login_bypass(client: TestClient) -> User:
+    """Para testes SEM banco de rotas que exigem login: troca o login por um usuário falso.
+
+    Serve para testar o que vem depois do login (ex.: a validação dos parâmetros). O login
+    de verdade, com o banco, é testado em tests/integration/test_api_auth.py.
+    """
+    user = User(name="Equipe Teste", email="equipe@example.com", password_hash="sem-senha")
+    client.app.dependency_overrides[get_api_user] = lambda: user  # type: ignore[attr-defined]
+    return user

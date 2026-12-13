@@ -104,8 +104,15 @@ Outras variáveis do `.env` (todas têm padrão; veja o `.env.example`):
 | `MAX_CLASSIFICATION_FAILURES` | `3` | Falhas temporárias antes de a mensagem ir para revisão humana |
 | `ORPHAN_AFTER_MINUTES` | `10` | Tempo que uma mensagem `received` pode ficar parada antes de ser reprocessada |
 | `PROCESSING_LEASE_MINUTES` | `10` | Tempo que uma mensagem pode ficar `processing` antes de outro processo retomá-la |
+| `SESSION_SECRET_KEY` | sorteada ao ligar | Chave que assina o cookie de login do painel. **Obrigatória em produção** (mínimo de 32 caracteres) |
+| `SESSION_MAX_AGE_HOURS` | `8` | Horas sem usar o painel até precisar entrar de novo |
+| `SESSION_ABSOLUTE_MAX_HOURS` | `12` | Horas desde o login até precisar entrar de novo, mesmo usando o painel sem parar (não pode ser menor que `SESSION_MAX_AGE_HOURS`) |
 
-As três últimas aceitam só valores a partir de 1.
+`MAX_CLASSIFICATION_FAILURES`, `ORPHAN_AFTER_MINUTES`, `PROCESSING_LEASE_MINUTES`,
+`SESSION_MAX_AGE_HOURS` e `SESSION_ABSOLUTE_MAX_HOURS` aceitam só valores a partir de 1. Sem `SESSION_SECRET_KEY`, fora de
+produção, a aplicação sorteia uma chave ao ligar e avisa no log: funciona, mas todo mundo precisa
+entrar de novo no painel a cada reinício. Para gerar uma chave:
+`uv run python -c "import secrets; print(secrets.token_urlsafe(48))"`.
 
 Para testar só a IA, com 3 mensagens de exemplo: `uv run python -m scripts.classify_sample`.
 
@@ -113,16 +120,64 @@ Depois abra:
 
 - <http://localhost:8000/health>: confirma que a aplicação está no ar
 - <http://localhost:8000/docs>: documentação interativa da API
+- <http://localhost:8000/painel>: painel da equipe (em construção, etapa 6)
+
+### Entrar no painel
+
+O painel exige login. Não há cadastro pela tela: quem cria as contas é um comando, que pede a
+senha no terminal (duas vezes, sem mostrar):
+
+```bash
+uv run python -m app.create_user --name "Ana Souza" --email ana@example.com
+```
+
+A senha precisa de pelo menos 8 caracteres. Ela é guardada só como hash Argon2, e a sessão fica
+num cookie assinado (`HttpOnly`, `SameSite=Lax` e, em produção, só por HTTPS). Para tirar o
+acesso de alguém, desative a conta (`is_active = false` na tabela `users`): vale na hora, mesmo
+para quem já estava dentro.
+
+O que mais protege o login:
+
+- **Mesma resposta e mesmo tempo** para e-mail inexistente, senha errada e conta desativada:
+  quem tenta não descobre quais e-mails têm conta (medido: ~145 ms nos três casos).
+- **No máximo 4 cálculos de senha ao mesmo tempo** por processo. Cada um reserva 64 MiB; sem
+  limite, uma rajada de logins (até 40 em paralelo) pediria ~2,5 GB e derrubaria um servidor
+  pequeno. O excesso espera na fila.
+- **Dois prazos de sessão:** 8 h sem usar (`SESSION_MAX_AGE_HOURS`) e 12 h desde o login
+  (`SESSION_ABSOLUTE_MAX_HOURS`), mesmo usando sem parar.
+- **Cabeçalhos de segurança** em toda resposta: nenhum outro site mostra o painel dentro de um
+  quadro (contra *clickjacking*), e as páginas do painel só rodam scripts e CSS do próprio site
+  (`Content-Security-Policy`). Em produção, `Strict-Transport-Security` obriga o HTTPS.
 
 ## Endpoints
 
-| Método e rota | O que faz | Respostas |
-|---|---|---|
-| `POST /messages` | Recebe e salva a mensagem de um cliente e agenda a classificação | 201 com `id` e `status: received`; 422 se os dados forem inválidos |
-| `GET /messages` | Lista as mensagens, mais novas primeiro | 200 com `items`, `total`, `limit`, `offset` |
-| `GET /messages/{id}` | Detalhe de uma mensagem | 200; 404 se não existir; 422 se o id não for UUID |
-| `PATCH /messages/{id}/route` | Uma pessoa confirma ou corrige a classificação e encaminha (veja [Encaminhar manualmente](#encaminhar-manualmente)) | 200; 404; 409; 422 |
-| `GET /health` | Diz se a aplicação está no ar | 200 |
+| Método e rota | Acesso | O que faz | Respostas |
+|---|---|---|---|
+| `POST /messages` | Público | Recebe e salva a mensagem de um cliente e agenda a classificação | 201 com `id` e `status: received`; 422 se os dados forem inválidos |
+| `GET /messages` | Login | Lista as mensagens, mais novas primeiro | 200 com `items`, `total`, `limit`, `offset`; 401 |
+| `GET /messages/{id}` | Login | Detalhe de uma mensagem | 200; 401; 404 se não existir; 422 se o id não for UUID |
+| `PATCH /messages/{id}/route` | Login | Uma pessoa confirma ou corrige a classificação e encaminha (veja [Encaminhar manualmente](#encaminhar-manualmente)) | 200; 401; 404; 409; 422 |
+| `GET /health` | Público | Diz se a aplicação está no ar | 200 |
+
+**Login nas rotas da API.** É o mesmo login do painel: o cookie de sessão de quem entrou em
+`/login`, com as mesmas regras (8 h sem uso, 12 h desde o login, conta desativada perde o
+acesso na hora). Sem ele, a resposta é `401` em JSON, com `{"detail": "Login necessário: ..."}`,
+e não um redirecionamento, porque quem chama a API é um programa. O `401` vem **antes** de
+qualquer outra conferência: sem login, um id inexistente ou um filtro errado também dão `401`
+(e não `404` ou `422`), e quem não tem acesso não descobre nada pela resposta.
+
+- **Pelo `/docs`:** entre no painel (<http://localhost:8000/login>) no mesmo navegador; o
+  **Try it out** passa a enviar o cookie sozinho.
+- **Pelo terminal:** entre uma vez guardando o cookie num arquivo e use-o nas chamadas
+  seguintes (a senha fica no histórico do terminal; prefira o `/docs` com uma conta real):
+
+  ```bash
+  curl -c cookies.txt -d "email=ana@example.com" -d "password=SUA_SENHA" http://localhost:8000/login
+  curl -b cookies.txt http://localhost:8000/messages
+  ```
+
+Outros sistemas (um CRM, um robô de WhatsApp) ainda não têm como entrar: precisariam de um
+token de API, que está no backlog do roteiro e entra quando o primeiro sistema precisar.
 
 Filtros da listagem (todos opcionais, só aceitam os valores abaixo; outro valor → 422):
 
@@ -464,7 +519,7 @@ projeto-1-triagem-ia/
 │   ├── main.py          # monta a aplicação FastAPI
 │   ├── config.py        # configuração via variáveis de ambiente
 │   ├── db.py            # conexão com o banco (SQLAlchemy)
-│   ├── models.py        # tabelas do banco (modelo Message)
+│   ├── models.py        # tabelas do banco (modelos Message e User)
 │   ├── schemas.py       # formatos de entrada e saída da API (validação)
 │   ├── repository.py    # consultas ao banco (criar, buscar, listar mensagens)
 │   ├── routing.py       # regra de negócio: categoria → departamento
@@ -472,6 +527,17 @@ projeto-1-triagem-ia/
 │   ├── claude_classifier.py # classificador real (Claude)
 │   ├── prompts/         # instruções da IA, versionadas (v1 em produção; v2 e v3 rejeitados)
 │   ├── reprocess.py     # comando: uv run python -m app.reprocess
+│   ├── create_user.py   # comando: uv run python -m app.create_user (contas do painel)
+│   ├── passwords.py     # hash e conferência de senhas (Argon2)
+│   ├── users.py         # consultas ao banco de usuários
+│   ├── auth.py          # login: conferir quem entra, sessão e páginas protegidas
+│   ├── login.py         # páginas /login e /logout
+│   ├── security_headers.py # cabeçalhos de segurança (CSP, quadros, HTTPS)
+│   ├── panel.py         # páginas do painel (/painel)
+│   ├── templating.py    # Jinja2 (modelos HTML)
+│   ├── templates/       # modelos HTML do painel (layout base e páginas)
+│   ├── static/          # painel.css (visual), theme.js (tema claro/escuro)
+│   │   └── vendor/      # Pico CSS e HTMX, cópias fixas (veja o LEIA-ME da pasta)
 │   ├── services/
 │   │   ├── classification.py # pipeline: reserva, classifica e grava (com a cerca)
 │   │   └── reprocess.py      # reprocessamento das mensagens paradas
@@ -584,9 +650,9 @@ caso mais comum, o da fila com uma mensagem só.
 - O tempo máximo de uma chamada não é fixo: além das 3 tentativas de `ANTHROPIC_TIMEOUT_SECONDS`,
   o SDK espera o que a API pedir no cabeçalho `retry-after` (num `429`, pode ser longo). Por isso
   a reserva tem prazo (`PROCESSING_LEASE_MINUTES`) e a cerca descarta uma gravação atrasada.
-- As rotas de mensagens (`GET` e `PATCH`) não têm autenticação: expõem dados de clientes (nome,
-  e-mail, texto), e qualquer um pode encaminhar. Também não fica registrado **quem** encaminhou.
-  Não publique a API assim; o acesso protegido chega com o painel (etapa 6).
+- A API só aceita o login do painel (cookie): outro sistema não tem como ler ou encaminhar
+  mensagens sem fingir ser uma pessoa. Um token de API por sistema está no backlog do roteiro.
+- Ainda não fica registrado **quem** encaminhou cada mensagem (vem na etapa 6, T4).
 - **Avaliação:** as 50 mensagens são fictícias, escritas com ajuda de um modelo e revisadas
   por uma pessoa, e não substituem mensagens reais. Com 50 casos, um caso vale 2 pontos; no
   conjunto de prova, 1 caso vale 10. Por isso as decisões usam a variação entre repetições e as
@@ -601,6 +667,12 @@ caso mais comum, o da fila com uma mensagem só.
 - **O conjunto de prova está gasto:** os resultados das 10 mensagens do Brian foram abertos
   para explicar a rejeição do v3. Um prompt novo vai precisar de 10 mensagens novas, escritas
   antes de ver os erros.
+- **Login do painel:** não há limite de tentativas por e-mail ou por IP, então nada impede
+  alguém de testar muitas senhas seguidas (o Argon2 deixa cada tentativa lenta, e o limite de 4
+  cálculos simultâneos evita que a rajada derrube o servidor, mas não a impede). Está no roteiro
+  como próximo passo. Sair do painel apaga o cookie daquele navegador, mas uma cópia feita antes
+  continua valendo até um dos prazos vencer (8 h sem uso ou 12 h desde o login); para cortar o
+  acesso na hora, desative a conta. Também não há verificação em duas etapas (2FA).
 - O `422` tem dois formatos de `detail` (lista ou texto), como explicado em
   [Encaminhar manualmente](#encaminhar-manualmente).
 - A paginação usa `limit`/`offset`, simples e suficiente para o volume deste projeto.

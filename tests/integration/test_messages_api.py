@@ -14,7 +14,8 @@ from sqlalchemy.orm import Session
 from app.models import Category, Message, MessageStatus, Priority
 
 # Todo teste deste arquivo usa o banco de teste limpo.
-pytestmark = pytest.mark.usefixtures("db")
+# "logged_in": listar, ver e encaminhar exigem login desde a etapa 6 (T3).
+pytestmark = pytest.mark.usefixtures("db", "logged_in")
 
 
 def post_message(client: TestClient, **overrides: Any) -> dict[str, Any]:
