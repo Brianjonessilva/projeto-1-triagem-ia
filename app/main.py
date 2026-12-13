@@ -2,8 +2,10 @@
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
 
 from app import __version__
 from app.api.health import router as health_router
@@ -11,6 +13,9 @@ from app.api.messages import router as messages_router
 from app.claude_classifier import build_classifier
 from app.config import Settings, get_settings
 from app.db import create_db_engine, create_session_factory
+from app.panel import router as panel_router
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 
 @asynccontextmanager
@@ -45,6 +50,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.classifier = build_classifier(settings)
     app.include_router(health_router)
     app.include_router(messages_router)
+    app.include_router(panel_router)
+    # CSS e JavaScript do painel, servidos como arquivos (sem passar por uma rota Python).
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     return app
 
 

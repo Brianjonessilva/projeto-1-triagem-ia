@@ -1,0 +1,32 @@
+{#- Layout comum a todas as páginas do painel.
+    Cada página começa com {% extends "base.html" %} e preenche o bloco "content".
+    Comentários entre {# e #} são do Jinja2: somem antes de a página chegar ao navegador. -#}
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ title }} · Triagem IA</title>
+  {#- Pico CSS: deixa o HTML comum (tabelas, formulários, botões) com cara boa, sem classes
+      nem build. Cópia fixa em app/static/vendor, para o painel não depender de um CDN. #}
+  <link rel="stylesheet" href="/static/vendor/pico.min.css">
+  {#- HTMX: lê atributos como hx-get e hx-target no HTML e faz as requisições sozinho.
+      "defer" baixa o script sem travar a página e só o executa depois de ela carregar. #}
+  <script src="/static/vendor/htmx.min.js" defer></script>
+</head>
+<body>
+  <header class="container">
+    <nav>
+      <ul>
+        <li><strong>Triagem IA</strong></li>
+      </ul>
+      <ul>
+        <li><a href="/painel">Mensagens</a></li>
+      </ul>
+    </nav>
+  </header>
+  <main class="container">
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>
