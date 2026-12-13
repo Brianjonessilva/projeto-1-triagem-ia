@@ -1,0 +1,24 @@
+# O que NÃO vai para o Docker na hora de construir a imagem.
+
+# Segredos: o .env fica no seu computador; no container, as variáveis vêm do compose.
+.env
+.env.*
+!.env.example
+
+# Git, ambiente virtual e caches (a imagem cria o próprio .venv)
+.git
+.github
+.venv
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.mypy_cache
+.ruff_cache
+
+# Fora da imagem da API: testes, avaliação (roda no computador, com uv run), docs e scripts
+tests
+evals
+docs
+scripts
+*.md
+!app/**/*.md

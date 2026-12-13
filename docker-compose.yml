@@ -1,10 +1,30 @@
-# Banco de dados para desenvolvimento local.
-# Subir:   docker compose up -d
-# Parar:   docker compose down        (os dados continuam no volume)
-# Zerar:   docker compose down -v     (apaga o volume e todos os dados)
+# Triagem IA com um comando: banco, migrations e API.
+#
+# Tudo:        docker compose up -d --wait     (espera a API ficar saudável)
+# Logs da API: docker compose logs -f api
+# Só o banco:  docker compose up -d --wait db  (para desenvolver com uv run e rodar os testes)
+# Parar:       docker compose down             (os dados continuam no volume)
+# Zerar:       docker compose down -v          (apaga o volume e todos os dados)
 #
 # As credenciais abaixo são só para o seu computador. Em produção, elas vêm de
 # variáveis de ambiente configuradas no servidor, nunca deste arquivo.
+
+# Variáveis da API e das migrations, pelo NOME. O compose lê o .env desta pasta só para
+# preencher os ${...}: o arquivo em si nunca entra no container (nada de env_file).
+x-app-env: &app-env
+  # Valor fixo, NUNCA ${DATABASE_URL}: no seu .env ele aponta para 127.0.0.1, que dentro
+  # do container é o próprio container. Aqui o banco é o serviço "db".
+  # Regra: variável com valor diferente dentro e fora do container tem valor fixo aqui.
+  DATABASE_URL: postgresql+psycopg://triagem:triagem@db:5432/triagem
+  APP_NAME: ${APP_NAME:-Triagem IA}
+  ENVIRONMENT: ${ENVIRONMENT:-development}
+  # Sem a chave, a API sobe do mesmo jeito; as mensagens ficam em retry_pending.
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-haiku-5-5}
+  ANTHROPIC_TIMEOUT_SECONDS: ${ANTHROPIC_TIMEOUT_SECONDS:-15}
+  MAX_CLASSIFICATION_FAILURES: ${MAX_CLASSIFICATION_FAILURES:-3}
+  ORPHAN_AFTER_MINUTES: ${ORPHAN_AFTER_MINUTES:-10}
+  PROCESSING_LEASE_MINUTES: ${PROCESSING_LEASE_MINUTES:-10}
 
 services:
   db:
@@ -26,6 +46,40 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  # Roda as migrations uma vez e termina. Fica fora da API de propósito: com várias cópias
+  # da API, cada uma tentaria migrar ao mesmo tempo.
+  migrate:
+    build: .
+    image: triagem-ia
+    command: ["alembic", "upgrade", "head"]
+    environment: *app-env
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    build: .
+    image: triagem-ia
+    environment: *app-env
+    ports:
+      - "127.0.0.1:8000:8000"
+    # Só sobe se as migrations deram certo.
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    # A imagem não tem curl: o próprio Python chama o /health.
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
 
 volumes:
   pgdata:
