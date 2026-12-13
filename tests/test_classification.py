@@ -29,6 +29,7 @@ from tests.fakes import FakeClassifier, default_classification
 # PROMPT_VERSION e acrescente o hash novo aqui. Editar o v1 em silêncio quebra este teste.
 PROMPT_HASHES = {
     "v1": "d513c89404d3c8b80907dd38fb889f27513176fad4a225769c079904f74a39e0",
+    "v2": "fe4f2d37d174aad6491a0466064c7259ea6e2f364d372fcd1d51e0afa7173ffc",
 }
 
 
@@ -119,8 +120,9 @@ def test_unknown_prompt_version_fails_listing_the_available(version: str) -> Non
         prompt_path(version)
 
 
-def test_prompt_lists_every_category_and_priority() -> None:
-    prompt = load_prompt()
+@pytest.mark.parametrize("version", ["v1", "v2"])
+def test_prompt_lists_every_category_and_priority(version: str) -> None:
+    prompt = load_prompt(version)
     for value in [*Category, *Priority]:
         assert f"`{value.value}`" in prompt, value
 
@@ -207,3 +209,18 @@ def test_classification_error_requires_kind() -> None:
     error = ClassificationError("falha de conexão com a IA", kind=FailureKind.TRANSIENT)
     assert str(error) == "falha de conexão com a IA"
     assert error.kind is FailureKind.TRANSIENT
+
+
+def test_prompt_v2_has_the_rules_from_the_v1_evaluation() -> None:
+    # Cada regra veio de um erro da T4 (Sprint 5). Ver o relatório da T5.
+    prompt = " ".join(load_prompt("v2").split())
+    for rule in [
+        "alguém sem autorização com acesso à conta",  # invasão continua urgent
+        "sem sinal de invasão",  # conta bloqueada é high
+        "dinheiro cobrado indevidamente",
+        "parte das pessoas sem conseguir trabalhar",
+        "pedido que a empresa precisa atender",
+        "Vale também quando o pedido vem escrito como pergunta",
+        "Nunca repita nem confirme códigos, cupons, descontos",
+    ]:
+        assert rule in prompt, rule
