@@ -1,0 +1,10 @@
+{"id":"brian-01","content":"Olá, tudo bem? tive a renovação do curso em meu cartão mais as aulas sumiram, podem me ajudar?","category":"billing","priority":"medium"}
+{"id":"brian-02","content":"Boa noite, estou tentando acessar minha conta para entregar a atividade mais não consigo, e esta expirando o prazo de entrega poderia me ajudar com urgencia?","category":"account_access","priority":"high"}
+{"id":"brian-03","content":"Tive cobranças duplas em meu cartão poderia me ajudar com o reembolso?","category":"billing","priority":"high"}
+{"id":"brian-04","content":"bom dia tudo bem? gostaria de me informar se tem desconto pra estudante ou o plano anual e mais barato?","category":"sales","priority":"low"}
+{"id":"brian-05","content":"Gostaria de cancelar minha assinatura, mais quero verificar se tera alguma multa de fidelidade?","category":"cancellation","priority":"medium"}
+{"id":"brian-06","content":"Estou com um grande problema, bem na hora de mandar o video para o cliente o sistema caiu preciso de ajuda!!!!","category":"technical_support","priority":"urgent"}
+{"id":"brian-07","content":"Gostaria de parabenizar o atendimento de vocês, foi bem rapido e acertivo!","category":"other","priority":"low"}
+{"id":"brian-08","content":"Estou insastifeito com o app de vocês esta travando muito e quero cancelar imediatamente a assinatura!","category":"technical_support","priority":"high","acceptable_categories":["cancellation","technical_support"],"tags":["ambiguous"]}
+{"id":"brian-09","content":"Estou tentando acessar a conta para confirmar o pagamento mais não estou conseguindo praciso de ajuda!","category":"account_access","priority":"medium","acceptable_categories":["billing","account_access"],"tags":["ambiguous"]}
+{"id":"brian-10","content":"Bom dia, quando que ficaria pronto para eu vender o acesso sem precisar falar com minha esposa, mais pensei em dar parabens sobre tudo mais nem tudo ficou sem nada!","category":"other","priority":"low"}
