@@ -63,7 +63,7 @@ def migrated_engine() -> Iterator[Engine]:
     except OperationalError as error:
         message = (
             "Postgres de teste indisponível. Suba o banco com "
-            "`docker compose up -d --wait` e rode de novo."
+            "`docker compose up -d --wait db` e rode de novo."
         )
         # No CI (o GitHub define CI=true), banco fora do ar é falha, não "pulado":
         # senão o CI ficaria verde sem ter testado nada com o banco.
