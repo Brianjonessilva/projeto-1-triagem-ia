@@ -44,18 +44,46 @@ com prints de um teste real.
 
 ## Como executar
 
-Pré-requisito: [uv](https://docs.astral.sh/uv/getting-started/installation/)
-(gerenciador de projetos Python; ele instala até o Python certo, se precisar).
+### Com um comando (Docker)
+
+Pré-requisito: [Docker Desktop](https://www.docker.com/products/docker-desktop/) aberto.
 
 ```bash
 git clone https://github.com/Brianjonessilva/projeto-1-triagem-ia.git
 cd projeto-1-triagem-ia
 cp .env.example .env      # no Windows (PowerShell): copy .env.example .env
+docker compose up -d --wait
+```
+
+O `docker compose up` constrói a imagem e sobe o banco. Quando o banco fica saudável, aplica as
+migrations e só então sobe a API. O `--wait` devolve o terminal quando a API está respondendo, ou
+termina com erro se alguma etapa falhar.
+
+```bash
+docker compose logs -f api                            # acompanhar os logs da API
+docker compose run --rm api python -m app.reprocess   # reprocessar as mensagens paradas
+docker compose down                                   # parar (os dados continuam no volume)
+```
+
+O `.env` **não entra na imagem**: o compose lê só as variáveis de que a API precisa, pelo nome.
+A exceção é o `DATABASE_URL`, que dentro do Docker é fixo e aponta para o serviço `db`. Se trocar
+a chave no `.env`, rode `docker compose up -d --wait` de novo, e a API é recriada com a chave nova.
+
+### Para desenvolver (API no seu computador)
+
+Pré-requisitos: Docker Desktop e [uv](https://docs.astral.sh/uv/getting-started/installation/)
+(gerenciador de projetos Python; ele instala até o Python certo, se precisar).
+
+```bash
+cp .env.example .env      # no Windows (PowerShell): copy .env.example .env
 uv sync                   # cria o ambiente e instala as dependências
-docker compose up -d --wait   # sobe o PostgreSQL e espera ficar pronto (Docker Desktop aberto)
-uv run alembic upgrade head   # cria as tabelas no banco
+docker compose up -d --wait db   # sobe SÓ o PostgreSQL e espera ficar pronto
+uv run alembic upgrade head      # cria as tabelas no banco
 uv run uvicorn app.main:app --reload
 ```
+
+Aqui o comando sobe **só o `db`**. Sem o `db` no fim, ele sobe também a API no container, que
+ocupa a porta 8000, e o `uvicorn` falha com "address already in use".
 
 Para a classificação funcionar, crie uma chave no [Console da Anthropic](https://console.anthropic.com/)
 e coloque em `ANTHROPIC_API_KEY=` no seu `.env` (que fica fora do Git). A aplicação lê a chave
@@ -384,7 +412,7 @@ e US$ 0,50 de saída.
 ## Como rodar os testes
 
 ```bash
-docker compose up -d --wait        # os testes de integração precisam do Postgres
+docker compose up -d --wait db     # os testes de integração precisam só do Postgres
 uv run pytest                      # todos os testes
 uv run pytest -m "not integration" # só os rápidos, sem banco
 uv run ruff check .                # estilo
@@ -414,7 +442,7 @@ e todos os testes. Veja `.github/workflows/ci.yml`.
    ```bash
    uv run ruff check . && uv run ruff format --check .
    uv run mypy app tests migrations evals
-   uv run pytest          # com o Postgres ligado: docker compose up -d --wait
+   uv run pytest          # com o Postgres ligado: docker compose up -d --wait db
    ```
 3. **Integração só por pull request, com o CI verde.** O CI roda sozinho em todo PR.
 4. **Commits e PRs em português, explicando o porquê.** O "o quê" já aparece no diff; quem
@@ -465,7 +493,9 @@ projeto-1-triagem-ia/
 │   └── roteiro.md       # etapas e decisões do projeto
 ├── .env.example         # modelo das variáveis de ambiente (sem segredos)
 ├── alembic.ini          # configuração do Alembic
-├── docker-compose.yml   # PostgreSQL para desenvolvimento
+├── Dockerfile           # imagem da API (dois estágios, usuário que não é root)
+├── .dockerignore        # o que fica fora da imagem (o .env, por exemplo)
+├── docker-compose.yml   # banco, migrations e API com um comando
 └── pyproject.toml       # dependências e configuração das ferramentas
 ```
 
