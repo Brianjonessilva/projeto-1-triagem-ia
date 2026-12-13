@@ -30,6 +30,7 @@ from tests.fakes import FakeClassifier, default_classification
 PROMPT_HASHES = {
     "v1": "d513c89404d3c8b80907dd38fb889f27513176fad4a225769c079904f74a39e0",
     "v2": "fe4f2d37d174aad6491a0466064c7259ea6e2f364d372fcd1d51e0afa7173ffc",
+    "v3": "b74bb7f3f069078ac569b95bf0d27384a8646c7f9a86c8bd43e1e94e536e48ef",
 }
 
 
@@ -120,7 +121,7 @@ def test_unknown_prompt_version_fails_listing_the_available(version: str) -> Non
         prompt_path(version)
 
 
-@pytest.mark.parametrize("version", ["v1", "v2"])
+@pytest.mark.parametrize("version", ["v1", "v2", "v3"])
 def test_prompt_lists_every_category_and_priority(version: str) -> None:
     prompt = load_prompt(version)
     for value in [*Category, *Priority]:
@@ -224,3 +225,25 @@ def test_prompt_v2_has_the_rules_from_the_v1_evaluation() -> None:
         "Nunca repita nem confirme códigos, cupons, descontos",
     ]:
         assert rule in prompt, rule
+
+
+def test_prompt_v3_fixes_the_boundaries_that_v2_pushed() -> None:
+    # O v2 trocou 9 acertos por 9 erros em casos vizinhos (Sprint 5, T5). O v3 só mexe nas
+    # fronteiras entre os níveis; o resto é igual ao v2.
+    prompt = " ".join(load_prompt("v3").split())
+    for rule in [
+        "cobranças que continuam caindo neste momento",  # billing-06 voltou a ser urgent
+        "conta invadida ou dados expostos a quem não deveria ver",  # sem puxar categoria
+        "dinheiro já cobrado indevidamente",
+        "pedido para a empresa fazer algo pelo cliente",
+        "mesmo quando vem escrito como pergunta",
+        "um problema em aberto, mesmo sem detalhes",
+        "pedido de informação (preço, prazo, como funciona, onde encontrar)",
+        "mesmo de quem está decidindo algo",
+    ]:
+        assert rule in prompt, rule
+    # O exemplo do v2 puxava a categoria para account_access.
+    assert "alguém sem autorização com acesso à conta" not in prompt
+    v2 = load_prompt("v2")
+    assert v2.split("2. `priority`")[0] == load_prompt("v3").split("2. `priority`")[0]
+    assert v2.split("3. `subject`")[1] == load_prompt("v3").split("3. `subject`")[1]
