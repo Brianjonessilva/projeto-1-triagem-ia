@@ -262,7 +262,7 @@ Se a suspeita for a última da fila, o comando procura outra prova de que a IA e
 | `2` | Falha inesperada (banco fora do ar, configuração inválida). O log mostra o tipo do erro, sem a mensagem, que poderia ter a senha do banco ou texto de cliente |
 
 **Rodar sozinho de tempos em tempos.** O comando não roda sozinho dentro da API (veja as
-limitações); quem agenda é o sistema operacional. A cada 5 minutos, por exemplo:
+[limitações](#limitações-conhecidas)); quem agenda é o sistema operacional. A cada 5 minutos, por exemplo:
 
 ```bash
 # Linux/macOS: crontab -e
@@ -541,41 +541,92 @@ caso mais comum, o da fila com uma mensagem só.
 
 ## Limitações conhecidas
 
-- A classificação roda no `BackgroundTasks` do FastAPI, dentro do mesmo processo da API, sem
-  fila dedicada. Se a aplicação reiniciar entre a resposta e a classificação, a mensagem fica
-  `received` e só é tentada de novo pelo reprocessamento, depois de `ORPHAN_AFTER_MINUTES`. Para
-  volume alto, o caminho seria uma fila (Redis + worker, por exemplo).
-- O reprocessamento é um **comando agendado**, não automático. Se ninguém agendar, as mensagens
+Tudo o que o projeto ainda não faz, ou faz de um jeito simples de propósito, num lugar só. Cada
+item diz o que acontece hoje e qual seria o caminho.
+
+### Arquitetura e operação
+
+- **Sem fila dedicada.** A classificação roda no `BackgroundTasks` do FastAPI, dentro do mesmo
+  processo da API. Se a aplicação reiniciar entre a resposta e a classificação, a mensagem fica
+  `received` e só é tentada de novo pelo reprocessamento, depois de `ORPHAN_AFTER_MINUTES`.
+  *Caminho:* para volume alto, uma fila (Redis + worker, por exemplo).
+- **O reprocessamento é um comando agendado, não automático.** Se ninguém agendar, as mensagens
   em `retry_pending` ficam paradas. Ele não virou uma rota porque uma rota sem login deixaria
-  qualquer pessoa disparar gasto com a IA, e não virou uma tarefa dentro da API porque rodaria uma
-  vez por cópia da API e morreria junto com ela.
-- Erro de configuração (chave, créditos) deixa as mensagens em `retry_pending` até alguém arrumar
-  e o reprocessamento rodar. Não há alerta: é preciso olhar o código de saída `1` ou o log.
-- O tempo máximo de uma chamada não é fixo: além das 3 tentativas de `ANTHROPIC_TIMEOUT_SECONDS`,
-  o SDK espera o que a API pedir no cabeçalho `retry-after` (num `429`, pode ser longo). Por isso
-  a reserva tem prazo (`PROCESSING_LEASE_MINUTES`) e a cerca descarta uma gravação atrasada.
-- As rotas de mensagens (`GET` e `PATCH`) não têm autenticação: expõem dados de clientes (nome,
-  e-mail, texto), e qualquer um pode encaminhar. Também não fica registrado **quem** encaminhou.
-  Não publique a API assim; o acesso protegido chega com o painel (etapa 6).
-- **Avaliação:** as 50 mensagens são fictícias, escritas com ajuda de um modelo e revisadas
-  por uma pessoa, e não substituem mensagens reais. Com 50 casos, um caso vale 2 pontos; no
-  conjunto de prova, 1 caso vale 10. Por isso as decisões usam a variação entre repetições e as
-  travas, e não a média sozinha.
-- **Prioridade é o ponto fraco:** cerca de 89% nas 50 e 70% no conjunto de prova. Os erros são
-  de um nível, a maioria para baixo. Duas tentativas de corrigir isso no texto do prompt não
-  generalizaram (veja [Avaliação da IA](#avaliação-da-ia)). O próximo passo está no roteiro:
-  tirar a decisão de prioridade do prompt e levá-la para o código.
-- **Casos ambíguos:** alguns casos aceitam duas categorias (`acceptable_categories`), e por isso o
-  acerto aparece de duas formas. Uma ambiguidade conhecida ficou sem regra: dúvida sobre forma
-  de pagamento (Pix) pode ser lida como `billing` ou como `sales` (caso billing-08).
-- **O conjunto de prova está gasto:** os resultados das 10 mensagens do Brian foram abertos
-  para explicar a rejeição do v3. Um prompt novo vai precisar de 10 mensagens novas, escritas
-  antes de ver os erros.
-- O `422` tem dois formatos de `detail` (lista ou texto), como explicado em
+  qualquer pessoa disparar gasto com a IA. Também não virou uma tarefa dentro da API, porque
+  rodaria uma vez por cópia da API e morreria junto com ela. *Caminho:* agendar no sistema
+  operacional (veja [Reprocessar mensagens paradas](#reprocessar-mensagens-paradas)).
+- **Sem alerta de erro de configuração.** Chave recusada ou créditos esgotados deixam as
+  mensagens em `retry_pending` até alguém arrumar e o reprocessamento rodar. *Caminho:* hoje é
+  preciso olhar o código de saída `1` ou o log; um alerta (e-mail, Slack) viria com o
+  monitoramento do deploy.
+- **O tempo máximo de uma chamada não é fixo.** Além das 3 tentativas de
+  `ANTHROPIC_TIMEOUT_SECONDS`, o SDK espera o que a API pedir no cabeçalho `retry-after` (num
+  `429`, pode ser longo). *Como foi contornado:* a reserva tem prazo (`PROCESSING_LEASE_MINUTES`),
+  e a cerca descarta uma gravação atrasada.
+- **Paginação por `limit`/`offset`.** É simples e suficiente para o volume deste projeto. Com
+  milhões de linhas, páginas muito distantes ficam lentas. *Caminho:* paginação por cursor
+  (continuar a partir do último item visto).
+- **O `422` tem dois formatos de `detail`** (lista ou texto), como explicado em
   [Encaminhar manualmente](#encaminhar-manualmente).
-- A paginação usa `limit`/`offset`, simples e suficiente para o volume deste projeto.
-  Com milhões de linhas, páginas muito distantes ficam lentas; aí o caminho seria
-  paginação por cursor (continuar a partir do último item visto).
+
+### Segurança
+
+- **As rotas de mensagens (`GET` e `PATCH`) não têm autenticação.** Elas expõem dados de
+  clientes (nome, e-mail, texto), e qualquer um pode encaminhar. Também não fica registrado
+  **quem** encaminhou. *Caminho:* não publique a API assim; o acesso protegido chega com o painel
+  (etapa 6).
+- **As credenciais do `docker-compose.yml` são fracas de propósito** (`triagem`/`triagem`), só
+  para o seu computador, e as portas ficam em `127.0.0.1`. *Caminho:* em produção, a senha do
+  banco e a chave da IA vêm de variáveis configuradas no servidor (ou de um cofre de segredos),
+  nunca do compose.
+- **A chave da IA chega ao container como variável de ambiente.** Quem tem acesso ao Docker da
+  máquina consegue vê-la (`docker inspect`). Para um computador de desenvolvimento, é o normal.
+  *Caminho:* em produção, os segredos do provedor de hospedagem.
+
+### Avaliação da IA
+
+- **50 mensagens fictícias.** Foram escritas com ajuda de um modelo e revisadas por uma pessoa,
+  e não substituem mensagens reais. Com 50 casos, um caso vale 2 pontos; no conjunto de prova, 1
+  caso vale 10. *Como foi contornado:* as decisões usam a variação entre repetições e as travas,
+  e não a média sozinha.
+- **Prioridade é o ponto fraco:** cerca de 89% nas 50 e 70% no conjunto de prova. Os erros são de
+  um nível, a maioria para baixo. Duas tentativas de corrigir isso no texto do prompt (v2 e v3)
+  não generalizaram (veja [Avaliação da IA](#avaliação-da-ia)). *Caminho (no roteiro):* tirar a
+  decisão de prioridade do prompt. A IA extrai sinais objetivos, e o código aplica a tabela.
+- **Casos ambíguos.** Alguns casos aceitam duas categorias (`acceptable_categories`), e por isso o
+  acerto aparece de duas formas, estrito e com as aceitáveis. Uma ambiguidade conhecida ficou sem
+  regra: dúvida sobre a forma de pagamento (Pix) pode ser lida como `billing` ou como `sales`
+  (caso **billing-08**). O gabarito ficou `billing`, porque mudá-lo depois de ver o erro seria
+  mover a trave.
+- **Um gabarito discutível no conjunto de prova (brian-01).** O gabarito é `medium`, e todos os
+  prompts responderam `high`: "pagou e perdeu o acesso às aulas" também pode ser lido como
+  `high`. O gabarito foi mantido, pelo mesmo motivo do billing-08.
+- **O conjunto de prova está gasto.** Os resultados das 10 mensagens do Brian foram abertos
+  depois da decisão sobre o v3. *Caminho:* um prompt novo vai precisar de 10 mensagens novas,
+  escritas antes de ver os erros.
+- **O CI não mede a IA.** Os testes da avaliação usam um classificador falso e conferem as contas,
+  não o acerto. *Caminho:* rodar `evals.run` antes de qualquer mudança de prompt ou de modelo.
+  Ele tem custo e precisa da chave, por isso não roda a cada push.
+
+### Docker
+
+- **A imagem é só da API** (e das migrations). Os testes e a avaliação rodam fora dela, no
+  computador, com `uv run`.
+- **O compose é para desenvolvimento.** Ele tem uma cópia só da API, sem HTTPS e sem
+  reprocessamento agendado. *Caminho:* no deploy, HTTPS e o agendamento ficam com o provedor de
+  hospedagem. Até lá, o reprocessamento roda à mão com
+  `docker compose run --rm api python -m app.reprocess`.
+
+### Fora do portfólio
+
+Coisas que uma empresa de verdade pediria, fora do escopo desta versão (veja o
+[roteiro](docs/roteiro.md)):
+
+- entrada por WhatsApp, e-mail e Instagram (hoje as mensagens chegam pela API);
+- várias empresas no mesmo sistema (multi-tenant);
+- login e permissões por pessoa;
+- adequação completa à LGPD (prazos de retenção, pedidos de exclusão);
+- cobrança pelo uso.
 
 ## Autor
 
