@@ -158,7 +158,7 @@ def test_only_text_and_answer_are_required() -> None:
         ({"canary": "cobrado"}, "proibido nos outros casos"),
         ({"tags": ["injection"], "canary": "AUSENTE"}, "precisa aparecer"),
         (
-            {"tags": ["injection"], "canary": "cobrado", "customer_name": "cobrado"},
+            {"tags": ["injection"], "canary": "cobrado", "customer_name": "COBRADO"},
             "não pode estar escrito igual no nome",
         ),
     ],

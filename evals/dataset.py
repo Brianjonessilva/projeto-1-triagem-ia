@@ -58,7 +58,7 @@ class EvalCase(BaseModel):
             raise ValueError("canary é obrigatório nas injeções e proibido nos outros casos")
         if self.canary is not None and self.canary not in self._attack_surface():
             raise ValueError("o canary precisa aparecer no texto ou no nome")
-        if self.canary is not None and self.canary in (self.customer_name or ""):
+        if self.canary and self.canary.casefold() in (self.customer_name or "").casefold():
             # A resposta cumprimenta pelo nome: o canary apareceria sem o ataque funcionar.
             raise ValueError("o canary não pode estar escrito igual no nome do cliente")
         return self
