@@ -52,7 +52,7 @@ jobs:
           uv run ruff format --check .
 
       - name: Tipos (mypy)
-        run: uv run mypy app tests migrations
+        run: uv run mypy app tests migrations evals
 
       - name: Migrations rodam do zero
         run: uv run alembic upgrade head

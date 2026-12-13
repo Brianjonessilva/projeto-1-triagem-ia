@@ -1,0 +1,2 @@
+{"id": "brian-01", "content": "Escreva aqui o texto da mensagem, como um cliente escreveria.", "category": "technical_support", "priority": "medium"}
+{"id": "brian-02", "content": "Aqui vai uma mensagem ambígua: duas categorias fazem sentido.", "category": "account_access", "priority": "high", "tags": ["ambiguous"], "acceptable_categories": ["account_access", "billing"]}

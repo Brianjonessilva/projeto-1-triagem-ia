@@ -9,6 +9,11 @@ __pycache__/
 # Segredos: o .env NUNCA vai para o GitHub (use o .env.example como modelo)
 .env
 
+# Avaliação da IA: mensagens reais autorizadas (nunca vão para o Git) e rodadas de rascunho
+evals/private/
+evals/results/private/
+evals/results/tmp/
+
 # Editores e sistema
 .vscode/
 .idea/
