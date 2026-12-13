@@ -76,8 +76,15 @@ Outras variáveis do `.env` (todas têm padrão; veja o `.env.example`):
 | `MAX_CLASSIFICATION_FAILURES` | `3` | Falhas temporárias antes de a mensagem ir para revisão humana |
 | `ORPHAN_AFTER_MINUTES` | `10` | Tempo que uma mensagem `received` pode ficar parada antes de ser reprocessada |
 | `PROCESSING_LEASE_MINUTES` | `10` | Tempo que uma mensagem pode ficar `processing` antes de outro processo retomá-la |
+| `SESSION_SECRET_KEY` | sorteada ao ligar | Chave que assina o cookie de login do painel. **Obrigatória em produção** (mínimo de 32 caracteres) |
+| `SESSION_MAX_AGE_HOURS` | `8` | Horas sem usar o painel até precisar entrar de novo |
+| `SESSION_ABSOLUTE_MAX_HOURS` | `12` | Horas desde o login até precisar entrar de novo, mesmo usando o painel sem parar (não pode ser menor que `SESSION_MAX_AGE_HOURS`) |
 
-As três últimas aceitam só valores a partir de 1.
+`MAX_CLASSIFICATION_FAILURES`, `ORPHAN_AFTER_MINUTES`, `PROCESSING_LEASE_MINUTES`,
+`SESSION_MAX_AGE_HOURS` e `SESSION_ABSOLUTE_MAX_HOURS` aceitam só valores a partir de 1. Sem `SESSION_SECRET_KEY`, fora de
+produção, a aplicação sorteia uma chave ao ligar e avisa no log: funciona, mas todo mundo precisa
+entrar de novo no painel a cada reinício. Para gerar uma chave:
+`uv run python -c "import secrets; print(secrets.token_urlsafe(48))"`.
 
 Para testar só a IA, com 3 mensagens de exemplo: `uv run python -m scripts.classify_sample`.
 
@@ -85,6 +92,34 @@ Depois abra:
 
 - <http://localhost:8000/health>: confirma que a aplicação está no ar
 - <http://localhost:8000/docs>: documentação interativa da API
+- <http://localhost:8000/painel>: painel da equipe (em construção, etapa 6)
+
+### Entrar no painel
+
+O painel exige login. Não há cadastro pela tela: quem cria as contas é um comando, que pede a
+senha no terminal (duas vezes, sem mostrar):
+
+```bash
+uv run python -m app.create_user --name "Ana Souza" --email ana@example.com
+```
+
+A senha precisa de pelo menos 8 caracteres. Ela é guardada só como hash Argon2, e a sessão fica
+num cookie assinado (`HttpOnly`, `SameSite=Lax` e, em produção, só por HTTPS). Para tirar o
+acesso de alguém, desative a conta (`is_active = false` na tabela `users`): vale na hora, mesmo
+para quem já estava dentro.
+
+O que mais protege o login:
+
+- **Mesma resposta e mesmo tempo** para e-mail inexistente, senha errada e conta desativada:
+  quem tenta não descobre quais e-mails têm conta (medido: ~145 ms nos três casos).
+- **No máximo 4 cálculos de senha ao mesmo tempo** por processo. Cada um reserva 64 MiB; sem
+  limite, uma rajada de logins (até 40 em paralelo) pediria ~2,5 GB e derrubaria um servidor
+  pequeno. O excesso espera na fila.
+- **Dois prazos de sessão:** 8 h sem usar (`SESSION_MAX_AGE_HOURS`) e 12 h desde o login
+  (`SESSION_ABSOLUTE_MAX_HOURS`), mesmo usando sem parar.
+- **Cabeçalhos de segurança** em toda resposta: nenhum outro site mostra o painel dentro de um
+  quadro (contra *clickjacking*), e as páginas do painel só rodam scripts e CSS do próprio site
+  (`Content-Security-Policy`). Em produção, `Strict-Transport-Security` obriga o HTTPS.
 
 ## Endpoints
 
@@ -436,7 +471,7 @@ projeto-1-triagem-ia/
 │   ├── main.py          # monta a aplicação FastAPI
 │   ├── config.py        # configuração via variáveis de ambiente
 │   ├── db.py            # conexão com o banco (SQLAlchemy)
-│   ├── models.py        # tabelas do banco (modelo Message)
+│   ├── models.py        # tabelas do banco (modelos Message e User)
 │   ├── schemas.py       # formatos de entrada e saída da API (validação)
 │   ├── repository.py    # consultas ao banco (criar, buscar, listar mensagens)
 │   ├── routing.py       # regra de negócio: categoria → departamento
@@ -444,6 +479,17 @@ projeto-1-triagem-ia/
 │   ├── claude_classifier.py # classificador real (Claude)
 │   ├── prompts/         # instruções da IA, versionadas (v1 em produção; v2 e v3 rejeitados)
 │   ├── reprocess.py     # comando: uv run python -m app.reprocess
+│   ├── create_user.py   # comando: uv run python -m app.create_user (contas do painel)
+│   ├── passwords.py     # hash e conferência de senhas (Argon2)
+│   ├── users.py         # consultas ao banco de usuários
+│   ├── auth.py          # login: conferir quem entra, sessão e páginas protegidas
+│   ├── login.py         # páginas /login e /logout
+│   ├── security_headers.py # cabeçalhos de segurança (CSP, quadros, HTTPS)
+│   ├── panel.py         # páginas do painel (/painel)
+│   ├── templating.py    # Jinja2 (modelos HTML)
+│   ├── templates/       # modelos HTML do painel (layout base e páginas)
+│   ├── static/          # painel.css (visual), theme.js (tema claro/escuro)
+│   │   └── vendor/      # Pico CSS e HTMX, cópias fixas (veja o LEIA-ME da pasta)
 │   ├── services/
 │   │   ├── classification.py # pipeline: reserva, classifica e grava (com a cerca)
 │   │   └── reprocess.py      # reprocessamento das mensagens paradas
@@ -571,6 +617,12 @@ caso mais comum, o da fila com uma mensagem só.
 - **O conjunto de prova está gasto:** os resultados das 10 mensagens do Brian foram abertos
   para explicar a rejeição do v3. Um prompt novo vai precisar de 10 mensagens novas, escritas
   antes de ver os erros.
+- **Login do painel:** não há limite de tentativas por e-mail ou por IP, então nada impede
+  alguém de testar muitas senhas seguidas (o Argon2 deixa cada tentativa lenta, e o limite de 4
+  cálculos simultâneos evita que a rajada derrube o servidor, mas não a impede). Está no roteiro
+  como próximo passo. Sair do painel apaga o cookie daquele navegador, mas uma cópia feita antes
+  continua valendo até um dos prazos vencer (8 h sem uso ou 12 h desde o login); para cortar o
+  acesso na hora, desative a conta. Também não há verificação em duas etapas (2FA).
 - O `422` tem dois formatos de `detail` (lista ou texto), como explicado em
   [Encaminhar manualmente](#encaminhar-manualmente).
 - A paginação usa `limit`/`offset`, simples e suficiente para o volume deste projeto.

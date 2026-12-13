@@ -159,6 +159,23 @@ prioridade e status, revisar a resposta sugerida e encaminhar.
 > valores, e a sugestão da IA se perde. Guardada, ela serve para auditoria (quem mudou o quê) e
 > vira dado de avaliação: cada correção humana é um exemplo de onde a IA errou (etapa 5).
 
+- **Em andamento** (uma tarefa por PR):
+  - T1: esqueleto do painel (`/painel`, layout base com Pico CSS e HTMX);
+  - T2: usuários e login (tabela `users`, comando `app.create_user`, `/login` e `/logout`),
+    com cabeçalhos de segurança, teto de sessão, tema claro/escuro e telas responsivas.
+- **Próximas:** proteger as rotas da API (T3), guardar a sugestão da IA e quem encaminhou (T4),
+  lista, detalhe e encaminhamento pela tela (T5 a T7), um só formato de `422` (T8) e o
+  fechamento (T9).
+- **Backlog de segurança do login** (fora das 9 tarefas, cada um num PR próprio):
+  - limite de tentativas por e-mail e por IP (ex.: 5 erros em 15 minutos bloqueiam por um tempo).
+    As contagens precisam ficar num lugar compartilhado entre os processos da API (o banco),
+    senão cada processo contaria sozinho;
+  - configurar o log da aplicação no `uvicorn`: hoje os registros `INFO` (como "login recusado")
+    não aparecem, e sem eles não há como ver uma tentativa de adivinhar senhas;
+  - verificação em duas etapas (2FA), antes de uso real com dados de clientes.
+- **Você aprende:** páginas montadas no servidor (Jinja2) com atualização parcial (HTMX); login
+  com hash de senha e sessão em cookie assinado.
+
 ### Etapa 7 — Acabamento
 README completo, limitações conhecidas, demonstração em vídeo/GIF, Docker para
 subir tudo com um comando, versão do README em inglês e deploy opcional.
@@ -253,3 +270,42 @@ entrada por WhatsApp/e-mail/Instagram, várias empresas no mesmo sistema
 - **Um prompt novo só entra com travas (etapa 5):** a média não basta. Ele é reprovado se um caso
   urgente cair de nível, se um caso sempre certo passar a estar sempre errado, ou se o conjunto de
   prova cair mais de 10 pontos. Assim foram barrados o v2 e o v3.
+- **Painel em Jinja2 + HTMX, não um front separado em React (etapa 6):** as páginas são montadas
+  pelo próprio FastAPI e o HTMX troca só os pedaços que mudam. Fica tudo em Python, com o mesmo
+  CI e o mesmo pytest, sem Node, sem segundo deploy e sem CORS. Para lista, filtro, detalhe e
+  formulário, é menos código e uma página mais leve. Pico CSS e HTMX ficam como cópias fixas em
+  `app/static/vendor` (com versão e SHA-256 no LEIA-ME), para o painel não depender de CDN.
+- **Senha com Argon2 (etapa 6):** o banco guarda só o hash, com sal aleatório. É o algoritmo
+  recomendado pela OWASP, lento de propósito para encarecer quem tenta adivinhar senhas de um
+  banco vazado. Senha de 8 a 1024 caracteres; o teto é o mesmo no cadastro e no login, para uma
+  senha aceita no cadastro sempre caber no formulário.
+- **Sessão em cookie assinado, conferida no banco a cada página (etapa 6):** o cookie guarda só o
+  id do usuário (`HttpOnly`, `SameSite=Lax`, só HTTPS em produção). Buscar o usuário a cada
+  página faz desativar a conta (`is_active = false`) tirar o acesso na hora. Sem tabela de
+  sessões, sair do painel não invalida uma cópia antiga do cookie. `SESSION_SECRET_KEY` é
+  obrigatória em produção.
+- **Dois prazos de sessão (etapa 6):** 8 h sem usar (o cookie se renova a cada uso) e um teto de
+  12 h desde o login, gravado assinado no cookie e conferido a cada página. Sem o teto, um cookie
+  copiado e usado de tempos em tempos valeria para sempre. Cookie sem o horário do login, ou com
+  horário no futuro, é recusado.
+- **No máximo 4 cálculos de Argon2 ao mesmo tempo (etapa 6):** cada cálculo reserva 64 MiB, e o
+  FastAPI atende até 40 requisições em paralelo (~2,5 GB numa rajada de logins). O semáforo
+  segura o pico em ~256 MiB por processo; o excesso espera. Não substitui o limite de tentativas
+  (backlog acima): só impede que uma rajada derrube o servidor.
+- **Cabeçalhos de segurança num middleware ASGI próprio (etapa 6):** `X-Frame-Options` e
+  `frame-ancestors` contra *clickjacking*, `nosniff`, `Referrer-Policy` e, em produção, HSTS. As
+  páginas do painel ganham uma `Content-Security-Policy` completa (só scripts e CSS do próprio
+  site); a API e o `/docs` ficam só com a proibição de quadros, porque o Swagger carrega scripts
+  de um CDN. Por causa da CSP, nada de `style=""` ou `<script>` embutido nos modelos, e o HTMX
+  roda com `includeIndicatorStyles` e `allowEval` desligados. Middleware ASGI "puro", e não
+  `@app.middleware("http")`, porque o atalho do Starlette tem problemas com tarefas em segundo
+  plano.
+- **Contas criadas por comando, sem cadastro aberto (etapa 6):** `uv run python -m app.create_user`,
+  no estilo do `app.reprocess`. A senha é pedida no terminal, e não como argumento, porque o que
+  se digita na linha de comando fica no histórico.
+- **Login sem revelar quais e-mails existem (etapa 6):** e-mail desconhecido, senha errada e conta
+  desativada dão a mesma resposta (`401`, "E-mail ou senha incorretos.") e levam o mesmo tempo
+  (com e-mail desconhecido, o Argon2 roda contra um hash falso).
+- **Voltar para a página pedida, só se for deste site (etapa 6):** o `next` do login aceita apenas
+  caminhos que começam com uma `/`. Recusa `//site`, `/\site`, endereço com esquema e caracteres
+  de controle, que o navegador apagaria (`/<tab>/site` viraria `//site`).

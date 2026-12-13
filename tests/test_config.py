@@ -1,5 +1,5 @@
 import pytest
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
 from app.config import Settings
 
@@ -7,6 +7,8 @@ from app.config import Settings
 def test_reads_values_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ANTHROPIC_MODEL", "modelo-de-teste")
     monkeypatch.setenv("ENVIRONMENT", "production")
+    # Em produção a chave da sessão é obrigatória (testada abaixo).
+    monkeypatch.setenv("SESSION_SECRET_KEY", "k" * 32)
 
     settings = Settings(_env_file=None)
 
@@ -108,3 +110,40 @@ def test_lease_just_above_one_full_call_is_accepted(monkeypatch: pytest.MonkeyPa
     monkeypatch.setenv("PROCESSING_LEASE_MINUTES", "3")
 
     assert Settings(_env_file=None).processing_lease_minutes == 3
+
+
+def test_production_requires_a_session_key() -> None:
+    # Sem chave fixa, cada servidor sortearia a sua, e o login valeria só num deles.
+    with pytest.raises(ValidationError, match="SESSION_SECRET_KEY"):
+        Settings(_env_file=None, environment="production")
+
+
+def test_production_refuses_a_short_session_key() -> None:
+    with pytest.raises(ValidationError, match="SESSION_SECRET_KEY"):
+        Settings(_env_file=None, environment="production", session_secret_key=SecretStr("curta"))
+
+
+def test_session_key_is_optional_outside_production() -> None:
+    settings = Settings(_env_file=None, environment="development")
+
+    assert settings.session_secret_key is None
+
+
+def test_session_key_is_hidden_when_printed() -> None:
+    settings = Settings(_env_file=None, session_secret_key=SecretStr("segredo-da-sessao"))
+
+    assert "segredo-da-sessao" not in repr(settings)
+
+
+def test_blank_session_key_counts_as_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    # "SESSION_SECRET_KEY=" vazia, como no .env.example: não pode virar uma chave vazia.
+    monkeypatch.setenv("SESSION_SECRET_KEY", "")
+
+    assert Settings(_env_file=None).session_secret_key is None
+    with pytest.raises(ValidationError, match="SESSION_SECRET_KEY"):
+        Settings(_env_file=None, environment="production")
+
+
+def test_absolute_session_limit_cannot_be_shorter_than_the_idle_limit() -> None:
+    with pytest.raises(ValidationError, match="SESSION_ABSOLUTE_MAX_HOURS"):
+        Settings(_env_file=None, session_max_age_hours=8, session_absolute_max_hours=4)

@@ -95,7 +95,7 @@ def db(migrated_engine: Engine) -> Iterator[Engine]:
 
 def _truncate(engine: Engine) -> None:
     with engine.begin() as connection:
-        connection.execute(text("TRUNCATE messages"))
+        connection.execute(text("TRUNCATE messages, users"))
 
 
 @pytest.fixture

@@ -1,0 +1,232 @@
+/* Estilos próprios do painel, por cima do Pico CSS.
+ *
+ * As cores usam as variáveis do Pico (--pico-...), que já mudam sozinhas entre o tema claro
+ * e o escuro. Onde o Pico não tem uma cor pronta, a variável é nossa (--painel-...), com um
+ * valor para cada tema.
+ */
+
+:root,
+[data-theme="light"] {
+  /* Fundo da página: um cinza-azulado leve, para os cartões brancos se destacarem. */
+  --painel-page-background: #eef2f7;
+  --painel-card-shadow: 0 1.25rem 3rem rgba(15, 23, 42, 0.14), 0 0.25rem 0.75rem rgba(15, 23, 42, 0.08);
+  --painel-header-shadow: 0 0.5rem 1.5rem rgba(15, 23, 42, 0.1), 0 0.125rem 0.375rem rgba(15, 23, 42, 0.06);
+}
+
+[data-theme="dark"] {
+  --painel-page-background: #0b0e14;
+  --painel-card-shadow: 0 1.25rem 3rem rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --painel-header-shadow: 0 0.5rem 1.5rem rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+/* Sem JavaScript, o atributo data-theme não existe: segue o tema do sistema operacional. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --painel-page-background: #0b0e14;
+    --painel-card-shadow: 0 1.25rem 3rem rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.06);
+    --painel-header-shadow: 0 0.5rem 1.5rem rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  }
+}
+
+/* ---- Página inteira ----
+ * Fundo cinza-azulado em todas as páginas: os cartões (cabeçalho, login) se destacam dele. */
+
+body {
+  min-height: 100vh;
+  background-color: var(--painel-page-background);
+}
+
+/* ---- Cabeçalho ----
+ * Uma barra de ponta a ponta da tela, com o mesmo destaque do cartão de login: fundo de
+ * cartão, sombra e a faixa na cor principal no topo. O conteúdo (nav.container) continua
+ * alinhado com o resto da página. */
+
+.app-header {
+  border-top: 0.3rem solid var(--pico-primary);
+  background-color: var(--pico-card-background-color);
+  box-shadow: var(--painel-header-shadow);
+}
+
+/* A marca fica à esquerda e empurra o menu e as ações para a direita (margem automática).
+   O espaço vertical dos itens é menor que o padrão do Pico, para a barra não ficar alta.
+   flex-wrap: se algo não couber, desce para a linha de baixo em vez de sair da tela. */
+.app-header nav {
+  --pico-nav-element-spacing-vertical: 0.6rem;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+
+.app-header .nav-brand {
+  margin-inline-end: auto;
+}
+
+.app-header nav ul {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+/* Cada item centraliza o próprio conteúdo na vertical: texto, chave e botão na mesma linha. */
+.app-header nav li {
+  display: flex;
+  align-items: center;
+}
+
+.app-header .brand {
+  color: var(--pico-primary);
+  font-size: 1.25rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+/* "Sair" compacto: um botão do tamanho padrão do Pico deixaria a barra mais alta. */
+.app-header .logout-form {
+  margin: 0;
+}
+
+/* margin: 0 tira a margem de baixo que o Pico dá a todo botão de envio de formulário, e que
+   empurrava o "Sair" para cima do resto da linha. */
+.app-header .logout-form button {
+  margin: 0;
+  padding: 0.35rem 0.9rem;
+  font-size: 0.9rem;
+}
+
+/* Respiro entre a barra do cabeçalho e o conteúdo da página. */
+.app-header + main {
+  padding-top: 2rem;
+}
+
+/* ---- Chave de tema (sol e lua) ----
+ * O Pico desenha o checkbox role="switch" como uma chave: o trilho é o próprio <input> e a
+ * bolinha é o ::before dele, que desliza com uma margem. Aqui a chave fica maior e a bolinha
+ * ganha um desenho: sol no tema claro (desligada), lua no tema escuro (ligada).
+ * Os desenhos são SVGs embutidos no CSS (data URI), sem arquivo de imagem à parte; o "#" das
+ * cores vira "%23" porque está dentro de uma URL. */
+
+.theme-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.theme-switch input[role="switch"] {
+  --painel-switch-width: 3.25em;
+  --painel-switch-height: 1.75em;
+  width: var(--painel-switch-width);
+  height: var(--painel-switch-height);
+  margin: 0;
+  border-radius: var(--painel-switch-height);
+}
+
+.theme-switch input[role="switch"]::before {
+  background-color: #ffffff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23f59e0b' stroke-width='2.5' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='4' fill='%23f59e0b'/%3E%3Cpath d='M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4'/%3E%3C/svg%3E");
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: 72%;
+  box-shadow: 0 0.1rem 0.3rem rgba(15, 23, 42, 0.25);
+  /* Sem animação ao abrir a página: o theme.js liga a chave depois de a página carregar,
+     e a bolinha deslizaria sozinha em toda página no tema escuro. */
+  transition: none;
+}
+
+/* A animação só vale depois que a página já está pronta (o theme.js marca data-theme-ready),
+   ou seja, quando a pessoa mexe na chave. */
+[data-theme-ready] .theme-switch input[role="switch"]::before {
+  transition:
+    margin 0.15s ease-in-out,
+    background-color 0.15s ease-in-out;
+}
+
+/* Ligada (tema escuro): a bolinha vai para a direita e vira uma lua. A margem é a mesma
+   conta do Pico: largura do trilho menos a altura (o tamanho da bolinha). */
+.theme-switch input[role="switch"]:checked::before {
+  margin-inline-start: calc(var(--painel-switch-width) - var(--painel-switch-height));
+  background-color: #1e293b;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23fde68a'%3E%3Cpath d='M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z'/%3E%3C/svg%3E");
+  background-size: 62%;
+}
+
+/* ---- Página de login ---- */
+
+/* O espaço interno do cartão fica em variáveis: o cabeçalho do cartão usa as mesmas medidas
+   (negativas) para encostar nas bordas, e o celular troca as duas de uma vez. */
+.login-card {
+  --login-card-padding-y: 2.5rem;
+  --login-card-padding-x: 2.25rem;
+  max-width: 26rem;
+  margin: 8vh auto 2rem;
+  padding: var(--login-card-padding-y) var(--login-card-padding-x) 2rem;
+  border-top: 0.3rem solid var(--pico-primary);
+  border-radius: 0.75rem;
+  box-shadow: var(--painel-card-shadow);
+}
+
+.login-card header {
+  margin: calc(var(--login-card-padding-y) * -1) calc(var(--login-card-padding-x) * -1) 1.75rem;
+  padding: 2rem var(--login-card-padding-x) 1.25rem;
+  text-align: center;
+}
+
+.login-card header h1 {
+  margin-bottom: 0.25rem;
+}
+
+.login-card header p {
+  margin: 0;
+  color: var(--pico-muted-color);
+}
+
+.login-card .login-error {
+  padding: 0.75rem 1rem;
+  border-radius: var(--pico-border-radius);
+  border-left: 0.25rem solid var(--pico-del-color);
+  background-color: color-mix(in srgb, var(--pico-del-color) 12%, transparent);
+  color: var(--pico-color);
+}
+
+.login-card button[type="submit"] {
+  width: 100%;
+  margin-top: 0.5rem;
+}
+
+/* ---- Telas pequenas (celular, até 576 px: o mesmo ponto de quebra do Pico) ---- */
+
+@media (max-width: 575.98px) {
+  /* O texto "Tema escuro" sai da tela (o sol e a lua já dizem o que a chave faz), mas
+     continua para leitores de tela: é o padrão "visually hidden". */
+  .theme-switch-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  /* Cabeçalho em duas linhas: marca e ações em cima, menu embaixo, ocupando a linha toda.
+     "order" muda a ordem visual sem mexer no HTML. A margem negativa alinha o primeiro item
+     do menu com a marca (o mesmo recuo que o Pico dá ao primeiro grupo da barra). */
+  .app-header .nav-actions {
+    order: 2;
+  }
+
+  .app-header .nav-menu {
+    order: 3;
+    flex-basis: 100%;
+    margin-inline-start: calc(var(--pico-nav-element-spacing-horizontal) * -1);
+  }
+
+  .app-header + main {
+    padding-top: 1.25rem;
+  }
+
+  .login-card {
+    --login-card-padding-y: 1.75rem;
+    --login-card-padding-x: 1.25rem;
+    margin-top: 1.5rem;
+  }
+}

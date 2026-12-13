@@ -45,6 +45,8 @@ def test_settings() -> Settings:
         database_url=SecretStr(TEST_DATABASE_URL),
         # Explícito: mesmo que ANTHROPIC_API_KEY exista no ambiente, os testes não usam.
         anthropic_api_key=None,
+        # Chave fixa: sem ela, a aplicação sorteia uma e avisa no log a cada teste.
+        session_secret_key=SecretStr("chave-de-teste-para-assinar-o-cookie"),
     )
 
 
