@@ -123,13 +123,33 @@ O que mais protege o login:
 
 ## Endpoints
 
-| Método e rota | O que faz | Respostas |
-|---|---|---|
-| `POST /messages` | Recebe e salva a mensagem de um cliente e agenda a classificação | 201 com `id` e `status: received`; 422 se os dados forem inválidos |
-| `GET /messages` | Lista as mensagens, mais novas primeiro | 200 com `items`, `total`, `limit`, `offset` |
-| `GET /messages/{id}` | Detalhe de uma mensagem | 200; 404 se não existir; 422 se o id não for UUID |
-| `PATCH /messages/{id}/route` | Uma pessoa confirma ou corrige a classificação e encaminha (veja [Encaminhar manualmente](#encaminhar-manualmente)) | 200; 404; 409; 422 |
-| `GET /health` | Diz se a aplicação está no ar | 200 |
+| Método e rota | Acesso | O que faz | Respostas |
+|---|---|---|---|
+| `POST /messages` | Público | Recebe e salva a mensagem de um cliente e agenda a classificação | 201 com `id` e `status: received`; 422 se os dados forem inválidos |
+| `GET /messages` | Login | Lista as mensagens, mais novas primeiro | 200 com `items`, `total`, `limit`, `offset`; 401 |
+| `GET /messages/{id}` | Login | Detalhe de uma mensagem | 200; 401; 404 se não existir; 422 se o id não for UUID |
+| `PATCH /messages/{id}/route` | Login | Uma pessoa confirma ou corrige a classificação e encaminha (veja [Encaminhar manualmente](#encaminhar-manualmente)) | 200; 401; 404; 409; 422 |
+| `GET /health` | Público | Diz se a aplicação está no ar | 200 |
+
+**Login nas rotas da API.** É o mesmo login do painel: o cookie de sessão de quem entrou em
+`/login`, com as mesmas regras (8 h sem uso, 12 h desde o login, conta desativada perde o
+acesso na hora). Sem ele, a resposta é `401` em JSON, com `{"detail": "Login necessário: ..."}`,
+e não um redirecionamento, porque quem chama a API é um programa. O `401` vem **antes** de
+qualquer outra conferência: sem login, um id inexistente ou um filtro errado também dão `401`
+(e não `404` ou `422`), e quem não tem acesso não descobre nada pela resposta.
+
+- **Pelo `/docs`:** entre no painel (<http://localhost:8000/login>) no mesmo navegador; o
+  **Try it out** passa a enviar o cookie sozinho.
+- **Pelo terminal:** entre uma vez guardando o cookie num arquivo e use-o nas chamadas
+  seguintes (a senha fica no histórico do terminal; prefira o `/docs` com uma conta real):
+
+  ```bash
+  curl -c cookies.txt -d "email=ana@example.com" -d "password=SUA_SENHA" http://localhost:8000/login
+  curl -b cookies.txt http://localhost:8000/messages
+  ```
+
+Outros sistemas (um CRM, um robô de WhatsApp) ainda não têm como entrar: precisariam de um
+token de API, que está no backlog do roteiro e entra quando o primeiro sistema precisar.
 
 Filtros da listagem (todos opcionais, só aceitam os valores abaixo; outro valor → 422):
 
@@ -600,9 +620,9 @@ caso mais comum, o da fila com uma mensagem só.
 - O tempo máximo de uma chamada não é fixo: além das 3 tentativas de `ANTHROPIC_TIMEOUT_SECONDS`,
   o SDK espera o que a API pedir no cabeçalho `retry-after` (num `429`, pode ser longo). Por isso
   a reserva tem prazo (`PROCESSING_LEASE_MINUTES`) e a cerca descarta uma gravação atrasada.
-- As rotas de mensagens (`GET` e `PATCH`) não têm autenticação: expõem dados de clientes (nome,
-  e-mail, texto), e qualquer um pode encaminhar. Também não fica registrado **quem** encaminhou.
-  Não publique a API assim; o acesso protegido chega com o painel (etapa 6).
+- A API só aceita o login do painel (cookie): outro sistema não tem como ler ou encaminhar
+  mensagens sem fingir ser uma pessoa. Um token de API por sistema está no backlog do roteiro.
+- Ainda não fica registrado **quem** encaminhou cada mensagem (vem na etapa 6, T4).
 - **Avaliação:** as 50 mensagens são fictícias, escritas com ajuda de um modelo e revisadas
   por uma pessoa, e não substituem mensagens reais. Com 50 casos, um caso vale 2 pontos; no
   conjunto de prova, 1 caso vale 10. Por isso as decisões usam a variação entre repetições e as

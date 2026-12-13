@@ -162,8 +162,10 @@ prioridade e status, revisar a resposta sugerida e encaminhar.
 - **Em andamento** (uma tarefa por PR):
   - T1: esqueleto do painel (`/painel`, layout base com Pico CSS e HTMX);
   - T2: usuários e login (tabela `users`, comando `app.create_user`, `/login` e `/logout`),
-    com cabeçalhos de segurança, teto de sessão, tema claro/escuro e telas responsivas.
-- **Próximas:** proteger as rotas da API (T3), guardar a sugestão da IA e quem encaminhou (T4),
+    com cabeçalhos de segurança, teto de sessão, tema claro/escuro e telas responsivas;
+  - T3: listar, ver e encaminhar pela API exigem o login do painel (401 sem ele); o
+    `POST /messages` continua aberto.
+- **Próximas:** guardar a sugestão da IA e quem encaminhou (T4),
   lista, detalhe e encaminhamento pela tela (T5 a T7), um só formato de `422` (T8) e o
   fechamento (T9).
 - **Backlog de segurança do login** (fora das 9 tarefas, cada um num PR próprio):
@@ -172,7 +174,10 @@ prioridade e status, revisar a resposta sugerida e encaminhar.
     senão cada processo contaria sozinho;
   - configurar o log da aplicação no `uvicorn`: hoje os registros `INFO` (como "login recusado")
     não aparecem, e sem eles não há como ver uma tentativa de adivinhar senhas;
-  - verificação em duas etapas (2FA), antes de uso real com dados de clientes.
+  - verificação em duas etapas (2FA), antes de uso real com dados de clientes;
+  - token de API por sistema (um CRM, um robô de WhatsApp, um relatório), para quando o
+    primeiro sistema precisar ler ou encaminhar mensagens. Mostrado uma vez, guardado só como
+    hash, revogável um a um, e aceito junto com o cookie (não o substitui).
 - **Você aprende:** páginas montadas no servidor (Jinja2) com atualização parcial (HTMX); login
   com hash de senha e sessão em cookie assinado.
 
@@ -309,3 +314,16 @@ entrada por WhatsApp/e-mail/Instagram, várias empresas no mesmo sistema
 - **Voltar para a página pedida, só se for deste site (etapa 6):** o `next` do login aceita apenas
   caminhos que começam com uma `/`. Recusa `//site`, `/\site`, endereço com esquema e caracteres
   de controle, que o navegador apagaria (`/<tab>/site` viraria `//site`).
+- **API protegida pelo mesmo login do painel, sem token por enquanto (etapa 6, T3):** quem usa
+  a API hoje é a equipe, pelo `/docs`; o painel nem usa a API JSON (as páginas leem o banco
+  direto). Um token de API serviria a outros sistemas, que ainda não existem: entra no backlog
+  e, quando vier, convive com o cookie.
+- **Sem login, 401 em JSON e antes de tudo (etapa 6, T3):** a API não redireciona para
+  `/login` (quem chama é um programa). A conferência roda antes da validação dos parâmetros,
+  então um id inexistente ou um filtro errado também dão 401, e não 404 ou 422: quem não tem
+  acesso não descobre nada pela resposta.
+- **Cookie numa API que muda dados (`PATCH`) sem token CSRF (etapa 6, T3):** outro site não
+  consegue disparar o `PATCH` com o cookie de quem está logado. O `SameSite=Lax` não manda o
+  cookie em pedidos de outros sites que não sejam navegação, e um `PATCH` vindo de outro site
+  precisaria da permissão de CORS, que a API não dá. Os formulários HTML do painel, que usam
+  `POST`, ganham token CSRF na T7.

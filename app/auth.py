@@ -21,10 +21,10 @@ Como a sessão funciona (para quem nunca mexeu com isso):
 import logging
 import time
 import uuid
-from typing import Annotated
+from typing import Annotated, Any
 from urllib.parse import urlsplit
 
-from fastapi import Depends, Request
+from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from app import users
@@ -134,6 +134,31 @@ def get_current_user(request: Request, session: Annotated[Session, Depends(get_s
 
 # Atalho para as rotas: `user: CurrentUser` exige login e entrega o usuário.
 CurrentUser = Annotated[User, Depends(get_current_user)]
+
+API_LOGIN_REQUIRED = "Login necessário: entre no painel (/login) para usar esta rota"
+
+
+def get_api_user(request: Request, session: Annotated[Session, Depends(get_session)]) -> User:
+    """Dependência das rotas da API que exigem login (etapa 6, T3). Sem login, 401 em JSON.
+
+    É o mesmo login do painel (o cookie da sessão), com as mesmas regras: prazos, conta
+    desativada, cookie forjado. A diferença está na resposta: quem chama a API é um programa
+    (o Swagger, um script), e não uma pessoa num navegador, então ele recebe um 401 com a
+    explicação, e não um redirecionamento para a página de login.
+
+    Ela roda antes da validação dos parâmetros: sem login, um id inexistente ou um filtro
+    errado também dão 401 (e não 404 ou 422), e ninguém de fora descobre nada pela resposta.
+    """
+    user = current_user_or_none(request, session)
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=API_LOGIN_REQUIRED)
+    return user
+
+
+# Para documentar o 401 nas rotas protegidas (aparece no /docs).
+API_401_RESPONSE: dict[int | str, dict[str, Any]] = {
+    status.HTTP_401_UNAUTHORIZED: {"description": "Sem login (entre no painel em /login)"}
+}
 
 
 def safe_next_path(value: str | None) -> str:
