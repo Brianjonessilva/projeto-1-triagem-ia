@@ -339,6 +339,32 @@ tipos, `alembic upgrade head` (migrations do zero), `alembic check` (modelo alte
 migration quebra o CI), `downgrade base` + `upgrade head` (o caminho de volta funciona)
 e todos os testes. Veja `.github/workflows/ci.yml`.
 
+## Como contribuir
+
+1. **Nada de commit direto na `main`.** Cada tarefa ganha um branch a partir da `main`
+   atualizada, com um nome que diga o que é (ex.: `sprint-5-t5-prompt-v2`):
+   ```bash
+   git switch main && git pull
+   git switch -c sprint-5-t5-prompt-v2
+   ```
+2. **Antes de enviar, rode o mesmo que o CI:**
+   ```bash
+   uv run ruff check . && uv run ruff format --check .
+   uv run mypy app tests migrations evals
+   uv run pytest          # com o Postgres ligado: docker compose up -d --wait
+   ```
+3. **Integração só por pull request, com o CI verde.** O CI roda sozinho em todo PR.
+4. **Commits e PRs em português, explicando o porquê.** O "o quê" já aparece no diff; quem
+   lê depois precisa saber por que a mudança foi feita.
+5. **O `.env` nunca vai para o Git** (ele já está no `.gitignore`). Também não cole o valor
+   da `ANTHROPIC_API_KEY` em commit, PR, issue ou log. Para mostrar a configuração, use o
+   `.env.example`, que só tem os nomes das variáveis.
+6. **Não abra o conjunto de prova** (`evals/holdout_brian.jsonl`, nem os
+   `holdout_results.jsonl` em `evals/results/`). São mensagens guardadas para medir se um
+   prompt novo funciona em textos que ninguém usou para escrevê-lo. Quem lê esses arquivos
+   antes de mexer no prompt contamina a medida. Para ajustar o prompt, use só os erros do
+   `evals/dataset.jsonl`.
+
 ## Estrutura
 
 ```
