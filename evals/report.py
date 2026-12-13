@@ -3,7 +3,7 @@
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
-from app.models import Category
+from app.models import Category, Priority
 from evals import metrics as m
 from evals.dataset import EvalCase
 from evals.metrics import Price, Row, Status
@@ -388,6 +388,11 @@ def build_comparison(runs: Sequence[Run]) -> str:
     return "\n".join(lines).rstrip("\n") + "\n"
 
 
+def _share(rows: Sequence[Row], hit: Callable[[Row], bool]) -> float:
+    """Proporção de acertos de uma lista que não está vazia."""
+    return sum(map(hit, rows)) / len(rows)
+
+
 def _hits(rows: Sequence[Row], hit: Callable[[Row], bool]) -> str:
     return f"{sum(hit(row) for row in rows)}/{len(rows)}"
 
@@ -403,10 +408,7 @@ def _changed_cases(base: Run, other: Run) -> list[str]:
         if not old or not new:
             continue
         # Proporção, não contagem: uma resposta que não serviu não vira "piorou".
-        deltas = [
-            sum(map(hit, new)) / len(new) - sum(map(hit, old)) / len(old)
-            for hit in (m.strict, m.priority_exact)
-        ]
+        deltas = [_share(new, hit) - _share(old, hit) for hit in (m.strict, m.priority_exact)]
         if not any(deltas):
             continue
         if all(delta >= 0 for delta in deltas):
@@ -436,6 +438,46 @@ def _changed_cases(base: Run, other: Run) -> list[str]:
     return lines
 
 
+def broken_locks(base: Run, other: Run) -> list[str]:
+    """Travas do critério de troca de prompt. Lista vazia: nenhuma violada.
+
+    1. Caso com gabarito urgent não pode cair de nível (acerto de prioridade menor).
+    2. Caso que estava sempre certo não pode passar a estar sempre errado (erro sistemático
+       novo), na categoria ou na prioridade.
+    """
+    before = m.usable(base.main.rows)
+    after = m.usable(other.main.rows)
+    broken: list[str] = []
+    for case in base.main.cases:
+        old = [row for row in before if row.case.id == case.id]
+        new = [row for row in after if row.case.id == case.id]
+        if not old or not new:
+            continue
+        dropped = _share(new, m.priority_exact) < _share(old, m.priority_exact)
+        if case.priority is Priority.URGENT and dropped:
+            answers = "; ".join(dict.fromkeys(_answer(row) for row in new))
+            broken.append(f"{case.id}: gabarito urgent caiu de nível ({answers})")
+        for name, hit in (("categoria", m.strict), ("prioridade", m.priority_exact)):
+            if all(map(hit, old)) and not any(map(hit, new)):
+                broken.append(f"{case.id}: {name} foi de {_hits(old, hit)} para {_hits(new, hit)}")
+    return broken
+
+
+def _locks_section(base: Run, other: Run) -> list[str]:
+    broken = broken_locks(base, other)
+    lines = [f"## Travas: {base.prompt_version} → {other.prompt_version}", ""]
+    if not broken:
+        return [*lines, "Nenhuma trava violada.", ""]
+    return [
+        *lines,
+        f"**{len(broken)} trava(s) violada(s): {other.prompt_version} não pode ir para a "
+        "produção.**",
+        "",
+        *(f"- {item}" for item in broken),
+        "",
+    ]
+
+
 def build_prompt_comparison(runs: Sequence[Run]) -> str:
     """Vários prompts, um esforço. O primeiro prompt é a base dos casos que mudaram."""
     title = " × ".join(run.prompt_version for run in runs)
@@ -450,5 +492,6 @@ def build_prompt_comparison(runs: Sequence[Run]) -> str:
         "",
     ]
     for other in runs[1:]:
+        lines += _locks_section(runs[0], other)
         lines += _changed_cases(runs[0], other)
     return "\n".join(lines).rstrip("\n") + "\n"

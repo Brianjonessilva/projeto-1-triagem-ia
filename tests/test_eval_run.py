@@ -471,6 +471,52 @@ def test_two_prompts_run_the_same_cases_and_list_what_changed(
     assert "prova-" not in text
 
 
+def test_locks_block_an_urgent_drop_and_a_new_systematic_error(
+    tmp_path: Path, holdout: list[EvalCase]
+) -> None:
+    # v2 manda a cobrança acontecendo agora para high e erra sempre a categoria do sales-01.
+    build, _ = by_prompt(
+        holdout,
+        {
+            "v2": {
+                "billing-06": answer(Category.BILLING, Priority.HIGH),
+                "sales-01": answer(Category.BILLING, Priority.LOW),
+            }
+        },
+    )
+    main(["--prompt", "v1,v2", "--reps", "3", "--yes"], build, tmp_path)
+    (comparison,) = tmp_path.glob("*_comparacao.md")
+    text = comparison.read_text("utf-8")
+    assert "**3 trava(s) violada(s): v2 não pode ir para a produção.**" in text
+    assert "- billing-06: gabarito urgent caiu de nível (billing / high)" in text
+    assert "- billing-06: prioridade foi de 3/3 para 0/3" in text
+    assert "- sales-01: categoria foi de 3/3 para 0/3" in text
+
+
+def test_partial_drop_is_not_a_systematic_error(tmp_path: Path, holdout: list[EvalCase]) -> None:
+    # Errar 1 de 3 não é sistemático; e prioridade que sobe de nível num urgent não existe.
+    every = PUBLIC_CASES + holdout
+    right = oracle(every)
+    target = next(case for case in PUBLIC_CASES if case.id == "sales-01").content
+    calls = {"n": 0}
+
+    def flaky(content: str) -> Classification:
+        if content == target:
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return answer(Category.BILLING, Priority.LOW)
+        return right(content)
+
+    def build(prompt: str, effort: Effort) -> FakeDetailed:
+        return FakeDetailed(flaky if prompt == "v2" else right)
+
+    main(["--prompt", "v1,v2", "--reps", "3", "--workers", "1", "--yes"], build, tmp_path)
+    (comparison,) = tmp_path.glob("*_comparacao.md")
+    text = comparison.read_text("utf-8")
+    assert "Nenhuma trava violada." in text
+    assert "| sales-01 | sales / low | 3/3 → 2/3 |" in text
+
+
 def test_prompts_that_tie_show_no_changed_case(tmp_path: Path, holdout: list[EvalCase]) -> None:
     build, _ = by_prompt(holdout, {})
     main(["--prompt", "v1,v2", "--yes"], build, tmp_path)
