@@ -217,3 +217,10 @@ entrada por WhatsApp/e-mail/Instagram, várias empresas no mesmo sistema
   classificou.
 - **Erro inesperado sem texto do cliente (etapa 3):** o `last_error` guarda só o tipo do erro
   (ex.: `RuntimeError`), porque a mensagem da exceção pode conter o conteúdo enviado.
+- **Medição por um gancho no cliente HTTP do SDK (etapa 5):** o caminho óbvio seria ler tokens e
+  `stop_reason` do retorno do `messages.parse`. Só que o `parse` valida o JSON **antes** de expor o
+  `stop_reason`: numa resposta cortada no meio, ele lança erro de validação, e o motivo real e os
+  tokens (que foram cobrados) se perdem. O `CallRecorder`, em `app/claude_classifier.py`, lê as
+  medidas na chegada da resposta HTTP, antes da validação. De quebra, mede só a última tentativa,
+  sem a espera entre as repetições do SDK. O gancho guarda **só números e nomes técnicos** (tokens,
+  tempo, modelo, `stop_reason`), nunca o texto do cliente nem o da resposta (LGPD).
