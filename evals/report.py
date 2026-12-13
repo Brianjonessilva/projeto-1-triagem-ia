@@ -336,11 +336,11 @@ def _holdout_section(run: Run) -> list[str]:
     ]
 
 
-# --- Comparação entre esforços --------------------------------------------------------
+# --- Comparações ---------------------------------------------------------------------
 
 
-def build_comparison(runs: Sequence[Run]) -> str:
-    header = ["Esforço", "Válida", "Categoria, estrito", "Categoria, com aceitáveis"]
+def _comparison_table(runs: Sequence[Run], first: str, label: Callable[[Run], str]) -> list[str]:
+    header = [first, "Válida", "Categoria, estrito", "Categoria, com aceitáveis"]
     header += [
         "Estrito, com as que não serviram",
         "Prioridade",
@@ -348,7 +348,8 @@ def build_comparison(runs: Sequence[Run]) -> str:
         "Cortadas",
         "Tempo médio",
     ]
-    header += ["Tokens de saída", "Custo por mil", "Prova, estrito", "Prova, com aceitáveis"]
+    header += ["Tokens de saída", "Custo por mil"]
+    header += ["Prova, estrito", "Prova, com aceitáveis", "Prova, prioridade"]
     rows: list[list[object]] = []
     for run in runs:
         ok = m.usable(run.main.rows)
@@ -356,7 +357,7 @@ def build_comparison(runs: Sequence[Run]) -> str:
         tokens = mean([row.metrics.output_tokens for row in run.rows if row.metrics])
         rows.append(
             [
-                run.effort,
+                label(run),
                 "sim" if run.valid else "**NÃO**",
                 hit_rate(ok, m.strict),
                 hit_rate(ok, m.accepted),
@@ -369,13 +370,85 @@ def build_comparison(runs: Sequence[Run]) -> str:
                 usd(run.cost_per_thousand, 2),
                 hit_rate(proof, m.strict),
                 hit_rate(proof, m.accepted),
+                hit_rate(proof, m.priority_exact),
             ]
         )
+    return table(header, rows)
+
+
+def build_comparison(runs: Sequence[Run]) -> str:
+    """Um prompt, vários esforços."""
     lines = [
         f"# Comparação de esforço: prompt {runs[0].prompt_version}, {runs[0].model}",
         "",
         "Diferença menor que a variação (±) entre repetições não conta como melhora.",
         "",
-        *table(header, rows),
+        *_comparison_table(runs, "Esforço", lambda run: run.effort),
     ]
+    return "\n".join(lines).rstrip("\n") + "\n"
+
+
+def _hits(rows: Sequence[Row], hit: Callable[[Row], bool]) -> str:
+    return f"{sum(hit(row) for row in rows)}/{len(rows)}"
+
+
+def _changed_cases(base: Run, other: Run) -> list[str]:
+    """Casos do conjunto principal em que o acerto de categoria ou de prioridade mudou."""
+    before = m.usable(base.main.rows)
+    after = m.usable(other.main.rows)
+    groups: dict[str, list[list[object]]] = {"Melhorou": [], "Piorou": [], "Misto": []}
+    for case in base.main.cases:
+        old = [row for row in before if row.case.id == case.id]
+        new = [row for row in after if row.case.id == case.id]
+        if not old or not new:
+            continue
+        # Proporção, não contagem: uma resposta que não serviu não vira "piorou".
+        deltas = [
+            sum(map(hit, new)) / len(new) - sum(map(hit, old)) / len(old)
+            for hit in (m.strict, m.priority_exact)
+        ]
+        if not any(deltas):
+            continue
+        if all(delta >= 0 for delta in deltas):
+            group = "Melhorou"
+        elif all(delta <= 0 for delta in deltas):
+            group = "Piorou"
+        else:
+            group = "Misto"
+        groups[group].append(
+            [
+                case.id,
+                f"{case.category} / {case.priority}",
+                f"{_hits(old, m.strict)} → {_hits(new, m.strict)}",
+                f"{_hits(old, m.priority_exact)} → {_hits(new, m.priority_exact)}",
+                "; ".join(dict.fromkeys(_answer(row) for row in old)),
+                "; ".join(dict.fromkeys(_answer(row) for row in new)),
+            ]
+        )
+    header = ["Caso", "Gabarito", "Categoria (estrito)", "Prioridade (exata)"]
+    header += [f"Respostas {base.prompt_version}", f"Respostas {other.prompt_version}"]
+    lines = [f"## Casos que mudaram: {base.prompt_version} → {other.prompt_version}", ""]
+    if not any(groups.values()):
+        return [*lines, "Nenhum.", ""]
+    for name, rows in groups.items():
+        if rows:
+            lines += [f"### {name} ({len(rows)})", "", *table(header, rows)]
+    return lines
+
+
+def build_prompt_comparison(runs: Sequence[Run]) -> str:
+    """Vários prompts, um esforço. O primeiro prompt é a base dos casos que mudaram."""
+    title = " × ".join(run.prompt_version for run in runs)
+    lines = [
+        f"# Comparação de prompts: {title}, esforço {runs[0].effort}, {runs[0].model}",
+        "",
+        "Diferença menor que a variação (±) entre repetições não conta como melhora.",
+        "",
+        *_comparison_table(runs, "Prompt", lambda run: run.prompt_version),
+        "Os casos que mudaram são só os do conjunto principal. Do conjunto de prova, só os "
+        "números acima: os detalhes ficam fechados até a decisão sobre a produção.",
+        "",
+    ]
+    for other in runs[1:]:
+        lines += _changed_cases(runs[0], other)
     return "\n".join(lines).rstrip("\n") + "\n"

@@ -1,6 +1,7 @@
 """Roda a avaliação contra a API real e grava o relatório.
 
     uv run python -m evals.run --prompt v1 --effort low,medium,high --reps 3
+    uv run python -m evals.run --prompt v1,v2 --effort low --reps 3
 
 Gasta créditos: mostra o custo máximo e pede confirmação antes da primeira chamada. Junto do
 conjunto principal vai o de prova (evals/holdout_brian.jsonl), contado à parte.
@@ -34,7 +35,7 @@ from app.claude_classifier import EFFORTS, MAX_TOKENS, Effort, build_claude_clas
 from app.config import get_settings
 from evals.dataset import EvalCase, load_dataset
 from evals.metrics import Price, Row, Status
-from evals.report import CaseSet, Run, build_comparison, build_report
+from evals.report import CaseSet, Run, build_comparison, build_prompt_comparison, build_report
 
 EVALS_DIR = Path(__file__).parent
 DATASET = EVALS_DIR / "dataset.jsonl"
@@ -229,6 +230,10 @@ def parse_efforts(value: str) -> list[Effort]:
     return cast(list[Effort], efforts)
 
 
+def parse_prompts(value: str) -> list[str]:
+    return list(dict.fromkeys(part.strip() for part in value.split(",")))
+
+
 def positive(value: str) -> int:
     if not value.isdigit() or int(value) < 1:
         raise argparse.ArgumentTypeError("precisa ser um número a partir de 1")
@@ -237,7 +242,9 @@ def positive(value: str) -> int:
 
 def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Avalia o classificador com a API real.")
-    parser.add_argument("--prompt", default="v1", help="versão do prompt (padrão: v1)")
+    parser.add_argument(
+        "--prompt", type=parse_prompts, default=["v1"], help="versão do prompt, ex.: v1,v2"
+    )
     parser.add_argument("--effort", type=parse_efforts, default=["low"], help="ex.: low,medium")
     parser.add_argument("--reps", type=positive, default=1, help="repetições de cada caso")
     parser.add_argument("--workers", type=positive, default=4, help="use 1 se aparecer erro 429")
@@ -262,19 +269,26 @@ def main(
 ) -> int:
     args = parse_args(argv)
     efforts: list[Effort] = args.effort
+    versions: list[str] = args.prompt
     dataset: Path = args.dataset
     reps: int = args.reps
     try:
         if dataset.resolve() == HOLDOUT.resolve():
             raise ValueError("o conjunto de prova só roda junto do principal, sem mostrar erros")
-        prompt = load_prompt(args.prompt)
+        if len(versions) > 1 and len(efforts) > 1:
+            raise ValueError("para comparar prompts, use um esforço só")
+        prompts = {version: load_prompt(version) for version in versions}
         cases = load_dataset(dataset)
         is_default = dataset.resolve() == DATASET.resolve()
         holdout = load_dataset(HOLDOUT) if is_default and HOLDOUT.exists() else []
         if {case.id for case in cases} & {case.id for case in holdout}:
             raise ValueError("há id repetido entre o conjunto principal e o de prova")
-        classifiers = [(effort, (build or build_real)(args.prompt, effort)) for effort in efforts]
-        model = classifiers[0][1].model
+        classifiers = [
+            (version, effort, (build or build_real)(version, effort))
+            for version in versions
+            for effort in efforts
+        ]
+        model = classifiers[0][2].model
         if model not in PRICES:
             raise ValueError(f"sem preço cadastrado para {model} (PRICES, em evals/run.py)")
     except (ValueError, OSError, ClassificationError) as exc:
@@ -283,13 +297,15 @@ def main(
 
     price = PRICES[model]
     every_case = cases + holdout
-    passes = reps * len(efforts)
-    print(f"Modelo: {model} | prompt: {args.prompt} | esforço: {', '.join(efforts)}")
+    passes = reps * len(classifiers)
+    print(f"Modelo: {model} | prompt: {', '.join(versions)} | esforço: {', '.join(efforts)}")
     print(
         f"Chamadas: {len(every_case) * passes} ({len(cases)} casos + {len(holdout)} de prova, "
-        f"x {reps} repetição(ões), x {len(efforts)} esforço(s))"
+        f"x {reps} repetição(ões), x {len(classifiers)} combinação(ões) de prompt e esforço)"
     )
-    ceiling = max_cost(every_case, prompt, price) * passes
+    ceiling = sum(
+        max_cost(every_case, prompts[version], price) * reps for version, _, _ in classifiers
+    )
     print(f"Custo máximo estimado: US$ {ceiling:.2f} (o real costuma ser bem menor)")
     print("  Fora da conta: chamadas que o SDK repete sozinho quando a API falha ou demora.")
     if not confirmed(args.yes):
@@ -300,20 +316,20 @@ def main(
     digest = hashlib.sha256(dataset.read_bytes()).hexdigest()[:12]
     main_ids = {case.id for case in cases}
     runs: list[Run] = []
-    for effort, classifier in classifiers:
-        print(f"Rodando o esforço {effort}...")
+    for version, effort, classifier in classifiers:
+        print(f"Rodando o prompt {version}, esforço {effort}...")
         rows, aborted = run_cases(classifier, every_case, reps, args.workers)
         main_rows = [row for row in rows if row.case.id in main_ids]
         holdout_rows = [row for row in rows if row.case.id not in main_ids]
         run = Run(
             started_at=f"{now:%Y-%m-%d %H:%M}",
             model=model,
-            prompt_version=args.prompt,
+            prompt_version=version,
             effort=effort,
             reps=reps,
             workers=args.workers,
             dataset=f"{dataset.name} (sha256 {digest})",
-            prompt=prompt,
+            prompt=prompts[version],
             price=price,
             main=CaseSet(cases, len(cases) * reps, main_rows),
             holdout=CaseSet(holdout, len(holdout) * reps, holdout_rows) if holdout else None,
@@ -321,7 +337,7 @@ def main(
         )
         runs.append(run)
         folder = results_base(dataset, results_dir, run.valid) / (
-            f"{now:%Y-%m-%d_%H%M%S}_{args.prompt}_{effort}"
+            f"{now:%Y-%m-%d_%H%M%S}_{version}_{effort}"
         )
         save_run(run, folder)
         errors = sum(row.status is Status.ERROR for row in rows)
@@ -336,8 +352,9 @@ def main(
     if len(runs) > 1:
         base = results_base(dataset, results_dir, all_valid)
         base.mkdir(parents=True, exist_ok=True)
-        path = base / f"{now:%Y-%m-%d_%H%M%S}_{args.prompt}_comparacao.md"
-        _write(path, build_comparison(runs))
+        path = base / f"{now:%Y-%m-%d_%H%M%S}_{'-'.join(versions)}_comparacao.md"
+        by_prompt = len(versions) > 1
+        _write(path, build_prompt_comparison(runs) if by_prompt else build_comparison(runs))
         print(f"Comparação: {path}")
     return 0 if all_valid else 1
 

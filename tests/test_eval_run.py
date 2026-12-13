@@ -416,6 +416,86 @@ def test_several_efforts_generate_a_comparison(tmp_path: Path, holdout: list[Eva
     assert "| medium | sim |" in text
 
 
+def by_prompt(
+    holdout: list[EvalCase], wrong: dict[str, dict[str, Classification]]
+) -> tuple[Callable[[str, Effort], FakeDetailed], list[tuple[str, Effort]]]:
+    """Cada prompt acerta tudo, menos os casos (por id) listados para ele."""
+    every = PUBLIC_CASES + holdout
+    right = oracle(every)
+    by_content = {case.content: case.id for case in every}
+    asked: list[tuple[str, Effort]] = []
+
+    def build(prompt: str, effort: Effort) -> FakeDetailed:
+        asked.append((prompt, effort))
+        mistakes = wrong.get(prompt, {})
+        return FakeDetailed(lambda content: mistakes.get(by_content[content]) or right(content))
+
+    return build, asked
+
+
+def test_two_prompts_run_the_same_cases_and_list_what_changed(
+    tmp_path: Path, holdout: list[EvalCase]
+) -> None:
+    # v1 erra a categoria do sales-06; v2 acerta ele, mas erra a prioridade do billing-01.
+    build, asked = by_prompt(
+        holdout,
+        {
+            "v1": {"sales-06": answer(Category.BILLING, Priority.HIGH)},
+            "v2": {"billing-01": answer(Category.BILLING, Priority.MEDIUM)},
+        },
+    )
+    results = tmp_path / "results"
+    code = main(["--prompt", "v1,v2", "--reps", "2", "--yes"], build, results)
+
+    assert code == 0
+    assert asked == [("v1", "low"), ("v2", "low")]
+    assert sorted(path.name[18:] for path in results.iterdir()) == [
+        "v1-v2_comparacao.md",
+        "v1_low",
+        "v2_low",
+    ]
+    (comparison,) = results.glob("*_v1-v2_comparacao.md")
+    text = comparison.read_text(encoding="utf-8")
+    assert "# Comparação de prompts: v1 × v2, esforço low" in text
+    assert "| v1 | sim | 98,0% ± 0,0 |" in text
+    assert "| v2 | sim | 100,0% ± 0,0 |" in text
+    better = text.split("### Melhorou (1)")[1].split("###")[0]
+    assert (
+        "| sales-06 | sales / high | 0/2 → 2/2 | 2/2 → 2/2 | billing / high | sales / high |"
+        in (better)
+    )
+    worse = text.split("### Piorou (1)")[1]
+    assert "| billing-01 | billing / high | 2/2 → 2/2 | 2/2 → 0/2 |" in worse
+    assert "Misto" not in text
+    # Do conjunto de prova, só números.
+    assert "prova-" not in text
+
+
+def test_prompts_that_tie_show_no_changed_case(tmp_path: Path, holdout: list[EvalCase]) -> None:
+    build, _ = by_prompt(holdout, {})
+    main(["--prompt", "v1,v2", "--yes"], build, tmp_path)
+    (comparison,) = tmp_path.glob("*_comparacao.md")
+    assert "## Casos que mudaram: v1 → v2\n\nNenhum." in comparison.read_text("utf-8")
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        (["--prompt", "v1,v2", "--effort", "low,high"], "para comparar prompts, use um esforço só"),
+        (["--prompt", "v1,v9"], "versão de prompt inexistente: 'v9'"),
+    ],
+)
+def test_bad_prompt_list_stops_before_any_call(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], argv: list[str], message: str
+) -> None:
+    fake = FakeDetailed(constant)
+    code, results = run_main(tmp_path, fake, *argv, "--yes")
+    assert code == 1
+    assert fake.calls == []
+    assert message in capsys.readouterr().out
+    assert not results.exists()
+
+
 @pytest.mark.parametrize(("failures", "valid"), [(2, True), (3, False)])
 def test_run_is_invalid_above_5_percent_of_failures(
     tmp_path: Path, holdout: list[EvalCase], failures: int, valid: bool
