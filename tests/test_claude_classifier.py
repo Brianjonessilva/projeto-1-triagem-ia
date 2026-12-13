@@ -517,20 +517,49 @@ def test_unusable_response_keeps_the_reason_and_the_cost(
     assert info.value.__suppress_context__
 
 
-def test_latency_ignores_the_wait_between_sdk_retries(monkeypatch: pytest.MonkeyPatch) -> None:
+class FakeClock:
+    """Relógio que só anda quando o teste manda: nada depende da velocidade da máquina."""
+
+    def __init__(self) -> None:
+        self.now = 100.0
+
+    def perf_counter(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> FakeClock:
+    """Troca o `time` só nos dois módulos envolvidos: o nosso e o do SDK, que espera nele."""
+    fake = FakeClock()
+    monkeypatch.setattr("app.claude_classifier.time", fake)
+    sdk_time = SimpleNamespace(time=time.time, time_ns=time.time_ns, sleep=fake.sleep)
+    monkeypatch.setattr("anthropic._base_client.time", sdk_time)
+    return fake
+
+
+def test_latency_ignores_the_wait_between_sdk_retries(
+    monkeypatch: pytest.MonkeyPatch, clock: FakeClock
+) -> None:
     responses = [
         httpx2.Response(529, headers={"retry-after-ms": "600"}, json={}),
         httpx2.Response(200, json=api_message()),
     ]
-    classifier = sdk_classifier(monkeypatch, lambda _: responses.pop(0))
 
-    start = time.perf_counter()
+    def handler(_: httpx2.Request) -> httpx2.Response:
+        clock.sleep(0.25)  # cada tentativa leva 250 ms
+        return responses.pop(0)
+
+    classifier = sdk_classifier(monkeypatch, handler)
+    start = clock.now
     run = classifier.classify_detailed("texto", None)
-    total_ms = (time.perf_counter() - start) * 1000
 
     assert responses == []  # foram mesmo duas tentativas
-    assert total_ms >= 500
-    assert run.metrics.latency_ms < total_ms - 400
+    # 250 (recusada) + 600 (espera pedida pela API) + 250 (a que deu certo)
+    assert (clock.now - start) * 1000 == pytest.approx(1100)
+    assert run.metrics.latency_ms == pytest.approx(250)
 
 
 def test_failed_call_does_not_reuse_the_previous_metrics() -> None:
@@ -548,7 +577,9 @@ def test_failed_call_does_not_reuse_the_previous_metrics() -> None:
     assert info.value.metrics is None
 
 
-def test_parallel_calls_do_not_mix_metrics(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_parallel_calls_do_not_mix_metrics(
+    monkeypatch: pytest.MonkeyPatch, clock: FakeClock
+) -> None:
     # A segunda chamada começa e termina inteira enquanto a primeira espera a resposta.
     # Com uma anotação única para todas as threads, o início da primeira seria trocado.
     first_started, second_done = threading.Event(), threading.Event()
@@ -558,23 +589,23 @@ def test_parallel_calls_do_not_mix_metrics(monkeypatch: pytest.MonkeyPatch) -> N
         if is_first:
             first_started.set()
             assert second_done.wait(timeout=10)
-            time.sleep(0.2)
+        clock.sleep(0.2)
         usage = {"input_tokens": 111 if is_first else 222, "output_tokens": 1}
         return httpx2.Response(200, json=api_message(usage=usage))
 
     classifier = sdk_classifier(monkeypatch, handler)
     with ThreadPoolExecutor(max_workers=1) as pool:
-        start = time.perf_counter()
         first = pool.submit(classifier.classify_detailed, "primeira", None)
         try:
             assert first_started.wait(timeout=10)
-            time.sleep(0.3)
+            clock.sleep(0.3)
             second = classifier.classify_detailed("segunda", None)
         finally:
             second_done.set()
         first_run = first.result(timeout=10)
-        assert time.perf_counter() - start >= 0.5
 
     assert (first_run.metrics.input_tokens, second.metrics.input_tokens) == (111, 222)
-    assert first_run.metrics.latency_ms >= 450  # 0,3 s + 0,2 s, contados do início dela
+    assert second.metrics.latency_ms == pytest.approx(200)
+    # Do início da primeira: 300 de espera + 200 da segunda + 200 dela mesma.
+    assert first_run.metrics.latency_ms == pytest.approx(700)
     assert classifier._recorder.last == second.metrics  # a primeira não tocou nesta thread
