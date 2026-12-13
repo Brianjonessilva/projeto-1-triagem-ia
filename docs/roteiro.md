@@ -115,7 +115,7 @@ encaminhar. Detalhes no README, em "Quando a IA falha".
 - **Você aprende:** tratamento de falhas, o que o vídeo chama de "integrar uma tecnologia que você não controla";
   concorrência no banco (UPDATE condicional, reserva com prazo, cerca).
 
-### Etapa 5 — Avaliação da IA
+### Etapa 5 — Avaliação da IA ✅
 Um conjunto de 50 mensagens fictícias classificadas à mão. Um script compara o que
 a IA respondeu com o esperado e gera um relatório (acerto por categoria, onde ela
 mais erra). Serve para provar se uma mudança de prompt ou de modelo melhorou ou piorou.
@@ -123,6 +123,30 @@ mais erra). Serve para provar se uma mudança de prompt ou de modelo melhorou ou
 > **Anotado na etapa 3:** incluir cobrança duplicada no dataset e decidir se dinheiro cobrado
 > indevidamente deve ser prioridade `high`. Hoje o critério de `high` fala só em "impede o uso",
 > e por isso a IA classificou a cobrança como `medium`. Se o critério mudar, vira o prompt v2.
+
+- **Feito:**
+  - 50 mensagens fictícias com gabarito, mais 10 escritas pelo Brian como conjunto de prova;
+  - o comando `evals.run`, com custo máximo e confirmação antes de gastar;
+  - relatório com acerto, variação entre repetições, injeções, tempo e custo;
+  - comparação entre esforços e entre versões do prompt, com travas automáticas.
+- **Resposta à anotação da etapa 3:** o Brian decidiu que dinheiro cobrado indevidamente é `high`,
+  e os gabaritos seguem isso. A regra entrou nos prompts v2 e v3. Os dois corrigiram a cobrança
+  duplicada, mas foram rejeitados por empurrar casos vizinhos. O v1 continua em produção, e o
+  erro da cobrança duplicada continua conhecido.
+- **Resultado:** o v1 com esforço `low` acerta 94% da categoria (98% com as aceitáveis) e 89% da
+  prioridade, e resistiu aos 21 ataques. O v2 trocou 9 acertos por 9 erros; o v3 ganhou nas 50 e
+  perdeu no conjunto de prova (overfitting). Detalhes no README, em "Avaliação da IA".
+
+> **Próximo passo para a prioridade (backlog):** parar de acrescentar regras ao prompt e tirar a
+> decisão de prioridade dele. A IA só extrairia sinais objetivos:
+> - cobrança acontecendo agora ou prestes a acontecer;
+> - conta invadida ou dados expostos;
+> - serviço todo parado;
+> - pedido de ação ou pedido de informação.
+>
+> O código aplicaria a tabela de prioridade, que pode ser testada sem chamar a API. É o mesmo
+> princípio do projeto: a IA só classifica, as regras ficam no código. Um prompt novo vai precisar
+> de um conjunto de prova novo, porque o atual foi aberto para explicar a rejeição do v3.
 
 - **Você aprende:** medir qualidade de IA com dados, em vez de "achar que funciona".
 
@@ -224,3 +248,8 @@ entrada por WhatsApp/e-mail/Instagram, várias empresas no mesmo sistema
   medidas na chegada da resposta HTTP, antes da validação. De quebra, mede só a última tentativa,
   sem a espera entre as repetições do SDK. O gancho guarda **só números e nomes técnicos** (tokens,
   tempo, modelo, `stop_reason`), nunca o texto do cliente nem o da resposta (LGPD).
+- **Esforço `low` (etapa 5):** `medium` e `high` não acertaram mais que o `low`. O `high` custou 46%
+  a mais, foi mais lento e deixou passar um ataque.
+- **Um prompt novo só entra com travas (etapa 5):** a média não basta. Ele é reprovado se um caso
+  urgente cair de nível, se um caso sempre certo passar a estar sempre errado, ou se o conjunto de
+  prova cair mais de 10 pontos. Assim foram barrados o v2 e o v3.
