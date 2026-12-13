@@ -10,20 +10,26 @@ A marca "integration" é colocada sozinha em todo teste desta pasta pelo hook em
 tests/conftest.py.
 """
 
+import json
 import os
+import time
 import uuid
-from collections.abc import Iterator
+from base64 import b64encode
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
 import pytest
 from alembic import command
 from alembic.config import Config
+from fastapi.testclient import TestClient
+from itsdangerous import TimestampSigner
 from sqlalchemy import Engine, create_engine, make_url, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.models import Message
+from app.config import Settings
+from app.models import Message, User
 from tests.conftest import TEST_DATABASE_URL
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -130,3 +136,36 @@ def load_message(session_factory: sessionmaker[Session], message_id: uuid.UUID) 
         message = session.get(Message, message_id)
         assert message is not None
         return message
+
+
+def signed_session_cookie(test_settings: Settings, data: Mapping[str, object]) -> str:
+    """Monta um cookie de sessão com a assinatura certa, como o SessionMiddleware faria."""
+    assert test_settings.session_secret_key is not None
+    signer = TimestampSigner(test_settings.session_secret_key.get_secret_value())
+    return signer.sign(b64encode(json.dumps(data).encode())).decode()
+
+
+@pytest.fixture
+def staff_user(session_factory: sessionmaker[Session]) -> User:
+    """Pessoa da equipe gravada no banco, para os testes das rotas que exigem login.
+
+    O hash da senha é falso de propósito: estes testes não passam pelo formulário de login
+    (testado em test_login.py), e calcular um Argon2 por teste deixaria a suíte lenta.
+    """
+    with session_factory() as session:
+        user = User(name="Equipe Teste", email="equipe@example.com", password_hash="sem-senha")
+        session.add(user)
+        session.commit()
+        return user
+
+
+@pytest.fixture
+def logged_in(client: TestClient, staff_user: User, test_settings: Settings) -> User:
+    """Deixa o `client` logado como `staff_user`, com um cookie de sessão de verdade.
+
+    O cookie passa pelas mesmas conferências de um login feito pela tela (assinatura,
+    prazos, conta ativa). Use com `pytestmark = pytest.mark.usefixtures("db", "logged_in")`.
+    """
+    session_data = {"user_id": str(staff_user.id), "login_at": int(time.time())}
+    client.cookies.set("triagem_sessao", signed_session_cookie(test_settings, session_data))
+    return staff_user

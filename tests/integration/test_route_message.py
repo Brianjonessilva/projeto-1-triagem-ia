@@ -16,7 +16,8 @@ from app.models import Category, Department, Message, MessageStatus, Priority
 from tests.fakes import default_classification
 from tests.integration.conftest import load_message, save_message
 
-pytestmark = pytest.mark.usefixtures("db")
+# "logged_in": listar, ver e encaminhar exigem login desde a etapa 6 (T3).
+pytestmark = pytest.mark.usefixtures("db", "logged_in")
 
 CLASSIFIED: dict[str, Any] = {
     "status": MessageStatus.CLASSIFIED,

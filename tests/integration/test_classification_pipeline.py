@@ -20,7 +20,8 @@ from app.classification import Classification, ClassificationError, FailureKind
 from app.models import Category, Message, Priority
 from tests.fakes import FakeClassifier
 
-pytestmark = pytest.mark.usefixtures("db")
+# "logged_in": listar, ver e encaminhar exigem login desde a etapa 6 (T3).
+pytestmark = pytest.mark.usefixtures("db", "logged_in")
 
 
 def post_message(client: TestClient, **overrides: Any) -> str:

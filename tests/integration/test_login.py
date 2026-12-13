@@ -1,14 +1,11 @@
 """Login do painel com usuários de verdade no Postgres (etapa 6, T2)."""
 
-import json
 import time
-from base64 import b64encode
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from itsdangerous import TimestampSigner
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -17,6 +14,7 @@ from app.config import Settings
 from app.create_user import main as create_user_command
 from app.models import User
 from app.users import EmailAlreadyUsed, create_user
+from tests.integration.conftest import signed_session_cookie
 
 pytestmark = pytest.mark.usefixtures("db")
 
@@ -238,13 +236,6 @@ def test_session_ends_after_the_absolute_limit(
     # Passou de 12 horas desde o login: precisa entrar de novo, mesmo usando sem parar.
     monkeypatch.setattr(auth, "_now", lambda: logged_in_at + 12 * 3600 + 60)
     assert client.get("/painel", follow_redirects=False).status_code == 303
-
-
-def signed_session_cookie(test_settings: Settings, data: Mapping[str, object]) -> str:
-    """Monta um cookie de sessão com a assinatura certa, como o SessionMiddleware faria."""
-    assert test_settings.session_secret_key is not None
-    signer = TimestampSigner(test_settings.session_secret_key.get_secret_value())
-    return signer.sign(b64encode(json.dumps(data).encode())).decode()
 
 
 def test_signed_cookie_needs_the_login_time(
