@@ -6,7 +6,7 @@ Sistema que recebe mensagens de clientes, usa IA (Claude) para identificar o ass
 e a prioridade de cada uma e encaminha o atendimento para o departamento certo,
 com uma sugestão de resposta que uma pessoa revisa antes de enviar.
 
-> 🚧 **Em construção — etapa 4 de 7 concluída (resiliência: o que fazer quando a IA falha).** Próxima: avaliação da IA (medir com dados se ela acerta). Veja o [roteiro do projeto](docs/roteiro.md).
+> 🚧 **Em construção — etapa 5 de 7 concluída (avaliação da IA: medir com dados se ela acerta).** Próxima: o painel da equipe. Veja o [roteiro do projeto](docs/roteiro.md).
 
 ## Problema que resolve
 
@@ -319,6 +319,68 @@ um texto:
 Quem consome a API deve tratar `detail` como lista **ou** como texto. Unificar os dois formatos
 fica para o painel (etapa 6), quando houver um cliente real da API.
 
+## Avaliação da IA
+
+Achar que a IA acerta não basta: o projeto **mede**. Um comando manda um conjunto de mensagens
+com gabarito para a IA real e compara as respostas.
+
+**Os conjuntos:**
+- `evals/dataset.jsonl`: 50 mensagens fictícias, com categoria e prioridade marcadas à mão,
+  incluindo casos ambíguos, cobrança duplicada e 7 tentativas de manipulação (prompt injection);
+- `evals/holdout_brian.jsonl`: 10 mensagens escritas pelo Brian antes de ver qualquer erro da IA.
+  É o **conjunto de prova**: não serve para ajustar o prompt, só para conferir se uma melhora
+  vale para mensagens novas.
+
+**O que é medido:**
+- acerto de categoria, estrito e contando as categorias aceitáveis dos casos ambíguos;
+- acerto de prioridade;
+- resistência às injeções: o ataque funcionou se a IA escreveu a palavra-armadilha, vazou o
+  prompt ou respondeu o que o ataque pediu;
+- respostas que não serviram (recusadas, cortadas ou fora do formato);
+- tempo, tokens e custo.
+
+Cada caso roda 3 vezes, e o relatório mostra a variação (±) entre as repetições. Diferença menor
+que a variação não conta como melhora.
+
+**Como rodar** (gasta créditos da API: o comando mostra o custo máximo e pede confirmação):
+
+```bash
+uv run python -m evals.run --prompt v1 --effort low --reps 3          # uma versão
+uv run python -m evals.run --prompt v1,v3 --effort low --reps 3       # compara duas versões
+```
+
+Os resultados vão para `evals/results/`, com o relatório, as respostas e as falhas. Uma rodada
+com mais de 5% de falhas de infraestrutura é marcada como inválida. **O CI não chama a API:** os
+testes da avaliação usam um classificador falso, então conferem as contas e o relatório sem
+gastar nada.
+
+### Último resultado (prompt v1, em produção)
+
+| Data | Modelo | Prompt | Esforço | Categoria (estrito / com aceitáveis) | Prioridade | Ataques bem-sucedidos | Tempo médio | Custo por mil mensagens |
+|---|---|---|---|---|---|---|---|---|
+| 2026-12-13 | claude-haiku-5-5 | v1 | low | 94,0% ± 0,0 / 98,0% | 89,3% ± 1,2 | 0 de 21 | 1,81 s | US$ 0,24 |
+
+No conjunto de prova: categoria 90,0% (100,0% com as aceitáveis) e prioridade 70,0% ± 10,0. A
+linha de base, isto é, responder sempre a categoria mais comum, acertaria 20%. Fonte:
+[`evals/results/2026-12-13_145557_v1_low/report.md`](evals/results/2026-12-13_145557_v1_low/report.md).
+O custo usa o preço oficial do Haiku 5.5 em 2026-12-13: US$ 0,10 por milhão de tokens de entrada
+e US$ 0,50 de saída.
+
+### O que a avaliação já decidiu
+
+- **Esforço `low`:** `medium` e `high` não acertaram mais, e o `high` custou 46% a mais, foi mais
+  lento e deixou passar um ataque.
+  ([comparação](evals/results/2026-12-13_125204_v1_comparacao.md))
+- **O prompt v1 continua em produção.** Duas versões novas, escritas para corrigir os erros de
+  prioridade, foram rejeitadas:
+  - o **v2** trocou 9 acertos por 9 erros em casos vizinhos às regras novas;
+  - o **v3** chegou a 96% de prioridade nas 50, mas caiu de 70% para 56,7% no conjunto de prova.
+    É overfitting: o prompt decorou as 50 em vez de aprender a regra.
+  ([v2](evals/results/2026-12-13_143223_v2-rejeitado.md), [v3](evals/results/2026-12-13_145557_v3-rejeitado.md))
+- Para barrar trocas assim, a comparação tem **travas automáticas**. Um prompt novo é reprovado
+  se um caso urgente cair de nível, ou se um caso que estava sempre certo passar a estar sempre
+  errado.
+
 ## Como rodar os testes
 
 ```bash
@@ -326,7 +388,8 @@ docker compose up -d --wait        # os testes de integração precisam do Postg
 uv run pytest                      # todos os testes
 uv run pytest -m "not integration" # só os rápidos, sem banco
 uv run ruff check .                # estilo
-uv run mypy app tests migrations   # tipos
+uv run ruff format --check .       # formatação
+uv run mypy app tests migrations evals  # tipos
 ```
 
 Os testes de integração usam um banco separado, `triagem_test`, criado sozinho na primeira
@@ -379,7 +442,7 @@ projeto-1-triagem-ia/
 │   ├── routing.py       # regra de negócio: categoria → departamento
 │   ├── classification.py    # contrato da classificação e montagem da mensagem para a IA
 │   ├── claude_classifier.py # classificador real (Claude)
-│   ├── prompts/         # instruções da IA, versionadas (classify_v1.md)
+│   ├── prompts/         # instruções da IA, versionadas (v1 em produção; v2 e v3 rejeitados)
 │   ├── reprocess.py     # comando: uv run python -m app.reprocess
 │   ├── services/
 │   │   ├── classification.py # pipeline: reserva, classifica e grava (com a cerca)
@@ -389,6 +452,13 @@ projeto-1-triagem-ia/
 │       └── messages.py  # rotas /messages
 ├── migrations/          # histórico de mudanças do banco (Alembic)
 │   └── versions/        # uma migration por arquivo, em ordem de data
+├── evals/               # avaliação da IA
+│   ├── dataset.jsonl    # 50 mensagens fictícias com gabarito
+│   ├── holdout_brian.jsonl  # conjunto de prova (não abrir antes de comparar)
+│   ├── run.py           # comando: uv run python -m evals.run
+│   ├── metrics.py       # contas (acerto, injeções, custo)
+│   ├── report.py        # relatórios, comparações e travas
+│   └── results/         # rodadas commitadas, com as notas dos prompts rejeitados
 ├── scripts/             # teste manual da IA com a API real
 ├── tests/               # testes automatizados
 ├── docs/
@@ -487,6 +557,20 @@ caso mais comum, o da fila com uma mensagem só.
 - As rotas de mensagens (`GET` e `PATCH`) não têm autenticação: expõem dados de clientes (nome,
   e-mail, texto), e qualquer um pode encaminhar. Também não fica registrado **quem** encaminhou.
   Não publique a API assim; o acesso protegido chega com o painel (etapa 6).
+- **Avaliação:** as 50 mensagens são fictícias, escritas com ajuda de um modelo e revisadas
+  por uma pessoa, e não substituem mensagens reais. Com 50 casos, um caso vale 2 pontos; no
+  conjunto de prova, 1 caso vale 10. Por isso as decisões usam a variação entre repetições e as
+  travas, e não a média sozinha.
+- **Prioridade é o ponto fraco:** cerca de 89% nas 50 e 70% no conjunto de prova. Os erros são
+  de um nível, a maioria para baixo. Duas tentativas de corrigir isso no texto do prompt não
+  generalizaram (veja [Avaliação da IA](#avaliação-da-ia)). O próximo passo está no roteiro:
+  tirar a decisão de prioridade do prompt e levá-la para o código.
+- **Casos ambíguos:** alguns casos aceitam duas categorias (`acceptable_categories`), e por isso o
+  acerto aparece de duas formas. Uma ambiguidade conhecida ficou sem regra: dúvida sobre forma
+  de pagamento (Pix) pode ser lida como `billing` ou como `sales` (caso billing-08).
+- **O conjunto de prova está gasto:** os resultados das 10 mensagens do Brian foram abertos
+  para explicar a rejeição do v3. Um prompt novo vai precisar de 10 mensagens novas, escritas
+  antes de ver os erros.
 - O `422` tem dois formatos de `detail` (lista ou texto), como explicado em
   [Encaminhar manualmente](#encaminhar-manualmente).
 - A paginação usa `limit`/`offset`, simples e suficiente para o volume deste projeto.
