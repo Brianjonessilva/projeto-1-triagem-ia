@@ -96,7 +96,8 @@ jobs:
 
       - name: Nenhum .env dentro da imagem
         run: |
-          found=$(docker compose exec -T api sh -c 'find / -name ".env*" -not -path "/proc/*" 2>/dev/null')
+          # O find sai com 1 nas pastas que um usuário sem root não lê; vale só o que ele achou.
+          found=$(docker compose exec -T api sh -c 'find / -name ".env*" -not -path "/proc/*" 2>/dev/null || true')
           if [ -n "$found" ]; then echo "Arquivo .env na imagem: $found"; exit 1; fi
 
       - name: As migrations chegaram ao head
