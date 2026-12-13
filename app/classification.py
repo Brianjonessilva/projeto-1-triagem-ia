@@ -5,6 +5,7 @@ falso dos testes são trocáveis: quem chama não sabe qual dos dois está do ou
 """
 
 import re
+from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 from typing import Protocol
@@ -15,8 +16,9 @@ from app.models import Category, Priority
 
 # Trocar o texto do prompt exige trocar a versão: cada mensagem grava qual versão a
 # classificou, e a etapa 5 compara versões. Um teste com hash do arquivo cobra isso.
+# Esta é a versão da PRODUÇÃO. A avaliação (evals/) pode pedir outra, sem mexer aqui.
 PROMPT_VERSION = "v1"
-PROMPT_PATH = Path(__file__).parent / "prompts" / f"classify_{PROMPT_VERSION}.md"
+PROMPTS_DIR = Path(__file__).parent / "prompts"
 
 # Delimitadores do texto do cliente dentro da mensagem enviada à IA.
 OPEN_TAG = "<customer_message>"
@@ -60,6 +62,52 @@ class ClassificationError(Exception):
         self.kind = kind
 
 
+@dataclass(frozen=True)
+class CallMetrics:
+    """O que uma chamada à IA custou. Só números e nomes técnicos, nunca o texto do cliente."""
+
+    input_tokens: int
+    # Inclui os tokens de pensamento do modelo, que são cobrados como saída.
+    output_tokens: int
+    cache_read_tokens: int
+    cache_write_tokens: int
+    latency_ms: float
+    # O modelo que de fato atendeu, informado pela API (pode diferir do pedido).
+    served_model: str
+    stop_reason: str | None
+
+
+@dataclass(frozen=True)
+class ClassificationRun:
+    """Classificação com as medidas da chamada. Só a avaliação usa; o pipeline não precisa."""
+
+    classification: Classification
+    metrics: CallMetrics
+
+
+class ResponseProblem(StrEnum):
+    """Por que uma resposta que chegou não serviu."""
+
+    REFUSAL = "refusal"
+    TRUNCATED = "truncated"
+    INVALID_OUTPUT = "invalid_output"
+
+
+class UnusableResponseError(ClassificationError):
+    """A IA respondeu, mas a resposta não serve. Para o pipeline, é uma falha `invalid` comum.
+
+    A avaliação usa `problem` para contar cada caso e `metrics` para somar o custo: uma
+    resposta cortada ou recusada também é cobrada.
+    """
+
+    def __init__(
+        self, message: str, *, problem: ResponseProblem, metrics: CallMetrics | None
+    ) -> None:
+        super().__init__(message, kind=FailureKind.INVALID)
+        self.problem = problem
+        self.metrics = metrics
+
+
 class Classifier(Protocol):
     """Qualquer classe com estes atributos e este método serve como classificador.
 
@@ -95,9 +143,23 @@ def first_name_of(customer_name: str) -> str | None:
     return parts[0] if parts else None
 
 
-def load_prompt() -> str:
+def prompt_path(version: str) -> Path:
+    """Arquivo de uma versão do prompt. Versão que não existe gera erro com as disponíveis."""
+    available = {path.stem.removeprefix("classify_"): path for path in _prompt_files()}
+    if version not in available:
+        raise ValueError(
+            f"versão de prompt inexistente: {version!r} (disponíveis: {', '.join(available)})"
+        )
+    return available[version]
+
+
+def _prompt_files() -> list[Path]:
+    return sorted(PROMPTS_DIR.glob("classify_*.md"))
+
+
+def load_prompt(version: str = PROMPT_VERSION) -> str:
     """Instruções fixas enviadas como `system`. O arquivo vai junto no pacote (Docker)."""
-    return PROMPT_PATH.read_text(encoding="utf-8")
+    return prompt_path(version).read_text(encoding="utf-8")
 
 
 def build_user_message(content: str, first_name: str | None) -> str:

@@ -10,8 +10,8 @@ from pydantic import ValidationError
 from app.classification import (
     CLOSE_TAG,
     OPEN_TAG,
-    PROMPT_PATH,
     PROMPT_VERSION,
+    PROMPTS_DIR,
     Classification,
     ClassificationError,
     Classifier,
@@ -20,6 +20,7 @@ from app.classification import (
     build_user_message,
     first_name_of,
     load_prompt,
+    prompt_path,
 )
 from app.models import Category, Priority
 from tests.fakes import FakeClassifier, default_classification
@@ -98,8 +99,24 @@ def test_first_name_of(customer_name: str, expected: str | None) -> None:
 
 
 def test_prompt_file_matches_its_version() -> None:
-    digest = hashlib.sha256(PROMPT_PATH.read_bytes()).hexdigest()
-    assert digest == PROMPT_HASHES[PROMPT_VERSION]
+    # Compara a pasta inteira: arquivo alterado, sem hash ou apagado quebra o teste.
+    digests = {
+        path.stem.removeprefix("classify_"): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in PROMPTS_DIR.glob("*.md")
+    }
+    assert digests == PROMPT_HASHES
+
+
+def test_production_uses_prompt_v1() -> None:
+    # Trocar a produção é uma decisão revisada: precisa mudar este teste junto.
+    assert PROMPT_VERSION == "v1"
+    assert load_prompt() == load_prompt("v1")
+
+
+@pytest.mark.parametrize("version", ["v999", "", "../prompts/classify_v1", "V1"])
+def test_unknown_prompt_version_fails_listing_the_available(version: str) -> None:
+    with pytest.raises(ValueError, match="versão de prompt inexistente.*disponíveis: v1"):
+        prompt_path(version)
 
 
 def test_prompt_lists_every_category_and_priority() -> None:
